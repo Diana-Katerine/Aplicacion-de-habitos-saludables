@@ -18,6 +18,24 @@ async function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+async function clickByText(page, textFragments, selector = 'button, a') {
+  return page.evaluate(
+    ({ fragments, sel }) => {
+      const els = Array.from(document.querySelectorAll(sel));
+      const match = els.find((el) => {
+        const txt = (el.textContent || '').trim().toLowerCase();
+        return fragments.some((f) => txt.includes(f.toLowerCase()));
+      });
+      if (match) {
+        match.click();
+        return true;
+      }
+      return false;
+    },
+    { fragments: textFragments, sel: selector }
+  );
+}
+
 async function runCapture() {
   console.log('🌐 Iniciando navegador Chrome headless...');
   const browser = await puppeteer.launch({
@@ -29,130 +47,118 @@ async function runCapture() {
 
   const page = await browser.newPage();
 
-  async function takeShot(filename, label) {
+  // Asegurar que empezamos limpios sin sesión previa para capturar Landing primero
+  await page.goto(BASE_URL, { waitUntil: 'networkidle2' });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload({ waitUntil: 'networkidle2' });
+
+  async function dismissToast() {
+    await page.evaluate(() => {
+      const toastBtns = Array.from(document.querySelectorAll('div[role="status"] button, .fixed button'));
+      toastBtns.forEach((b) => {
+        if ((b.innerHTML || '').includes('lucide-x') || b.getAttribute('aria-label')?.includes('Cerrar')) {
+          // Only click X inside toast alerts, not modals unless desired
+          if (b.closest('[class*="bottom-"]') && !b.closest('[role="dialog"]')) {
+            b.click();
+          }
+        }
+      });
+    });
+  }
+
+  async function takeShot(filename, label, delayMs = 1500, keepToast = false) {
     const outPath = path.join(OUTPUT_DIR, filename);
-    await sleep(1500);
+    await sleep(delayMs);
+    if (!keepToast) await dismissToast();
+    await sleep(200);
     await page.screenshot({ path: outPath, fullPage: false });
     console.log(`✅ Capturada: ${filename} - ${label}`);
   }
 
   try {
     // 1. Landing Page
-    console.log('Navegando a Landing Page...');
-    await page.goto(BASE_URL, { waitUntil: 'networkidle2' });
-    await takeShot('01_landing_page.png', 'Página de Inicio / Landing');
+    await takeShot('01_landing_page.png', 'Página de Inicio / Landing', 1500);
 
     // 2. Abrir Modal de Autenticación
-    console.log('Abriendo modal de autenticación...');
+    await clickByText(page, ['iniciar sesión', 'comenzar gratis']);
+    await takeShot('02_auth_modal.png', 'Modal de Autenticación y Registro', 1000);
+
+    // 3. Hacer clic en "Acceder con cuenta demo (Alex)" para cargar el dataset de 95 días
+    console.log('Iniciando sesión en cuenta demo de Alex Vance...');
+    await clickByText(page, ['acceder con cuenta demo']);
+    await sleep(2800);
+
+    // Cerrar cualquier modal de reflexión dominical si apareciera
     await page.evaluate(() => {
-      const btns = Array.from(document.querySelectorAll('button'));
-      const loginBtn = btns.find((b) => b.textContent?.includes('Entrar') || b.textContent?.includes('Iniciar sesión') || b.textContent?.includes('Comenzar gratis'));
-      if (loginBtn) loginBtn.click();
+      const closeBtns = Array.from(document.querySelectorAll('button[aria-label="Cerrar"]'));
+      closeBtns.forEach((b) => b.click());
     });
     await sleep(800);
-    await takeShot('02_auth_modal.png', 'Modal de Autenticación y Registro');
 
-    // 3. Activar usuario demo en localStorage para ver el panel completo
-    console.log('Iniciando sesión con cuenta de prueba...');
+    // Verificar que la tarjeta de Asistente de Estudio IA ya cargó sin error
+    await takeShot('03_today_dashboard.png', 'Vista Hoy de Alex Vance con Hábitos, Rachas e IA', 1800);
+
+    // 4. Abrir el Asistente Interactivo Coach IA y mantener una conversación real
+    console.log('Abriendo Coach IA e interactuando...');
+    await clickByText(page, ['coach ia'], 'button');
+    await sleep(900);
+    // Hacer clic en prompts rápidos reales dentro del chat
+    await clickByText(page, ['analiza mi día de hoy'], 'button');
+    await sleep(1600);
+    await clickByText(page, ['sugiéreme una rutina matutina'], 'button');
+    await takeShot('04_ai_coach_chat.png', 'Asistente Conversacional Coach IA Conectado', 1800);
+
+    // Cerrar Coach IA
     await page.evaluate(() => {
-      const demoUser = {
-        id: 'usr-demo-alex-vance',
-        email: 'alex.vance@impulsodiario.com',
-        fullName: 'Diana Katerine Pérez',
-        timezone: 'America/Bogota',
-        themePreference: 'LIGHT',
-        role: 'USER',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        reminderEnabled: true,
-        reminderMorningTime: '08:00',
-        reminderEveningTime: '21:00',
-      };
-      localStorage.setItem('lm_habit_user', JSON.stringify(demoUser));
-      localStorage.setItem('impulso_diario_theme', 'LIGHT');
-      document.documentElement.classList.remove('dark');
+      const btn = document.querySelector('button[aria-label="Cerrar Coach IA"]');
+      if (btn) btn.click();
     });
-    await page.goto(BASE_URL, { waitUntil: 'networkidle2' });
-    await sleep(1500);
-    await takeShot('03_today_dashboard.png', 'Dashboard Diario / Vista de Hoy');
+    await sleep(500);
 
-    // 4. Modal de Creación de Hábito
-    console.log('Abriendo modal de nuevo hábito...');
-    await page.evaluate(() => {
-      const btns = Array.from(document.querySelectorAll('button'));
-      const addBtn = btns.find((b) => b.textContent?.includes('Nuevo hábito') || b.textContent?.includes('Crear hábito'));
-      if (addBtn) addBtn.click();
-    });
-    await sleep(800);
-    await takeShot('04_habit_modal.png', 'Modal de Creación y Edición de Hábitos');
-
-    // Cerrar modal
+    // 5. Modal de Creación de Hábito
+    await clickByText(page, ['nuevo hábito'], 'button');
+    await takeShot('05_habit_modal.png', 'Modal de Creación de Hábitos con Validaciones', 900);
     await page.evaluate(() => {
       const closeBtn = document.querySelector('button[aria-label="Cerrar"]');
       if (closeBtn) closeBtn.click();
     });
     await sleep(500);
 
-    // 5. Catálogo de Hábitos (HabitsView)
-    console.log('Navegando a Catálogo de Hábitos...');
-    await page.evaluate(() => {
-      const tabs = Array.from(document.querySelectorAll('button, a'));
-      const tab = tabs.find((t) => t.textContent?.trim().toLowerCase() === 'hábitos');
-      if (tab) tab.click();
-    });
-    await sleep(1200);
-    await takeShot('05_habits_catalog.png', 'Catálogo de Hábitos y Categorías');
+    // 6. Catálogo de Hábitos (HabitsView) de Alex
+    await clickByText(page, ['hábitos'], 'header nav button');
+    await takeShot('06_habits_catalog.png', 'Catálogo de Hábitos de Alex Vance', 1200);
 
-    // 6. Estadísticas y Métricas (StatsView)
-    console.log('Navegando a Estadísticas...');
-    await page.evaluate(() => {
-      const tabs = Array.from(document.querySelectorAll('button, a'));
-      const tab = tabs.find((t) => t.textContent?.trim().toLowerCase() === 'estadísticas');
-      if (tab) tab.click();
-    });
-    await sleep(1500);
-    await takeShot('06_stats_analytics.png', 'Estadísticas, Gráficos y Mapa de Calor');
+    // 7. Estadísticas (StatsView) - Parte superior (KPIs + Mapa de Calor de 95 días)
+    await clickByText(page, ['estadísticas'], 'header nav button');
+    await takeShot('07_stats_analytics.png', 'Estadísticas y Mapa de Calor Histórico de Alex', 2200);
 
-    // 7. Retos y Desafíos (ChallengesView)
-    console.log('Navegando a Retos...');
-    await page.evaluate(() => {
-      const tabs = Array.from(document.querySelectorAll('button, a'));
-      const tab = tabs.find((t) => t.textContent?.trim().toLowerCase() === 'retos');
-      if (tab) tab.click();
-    });
-    await sleep(1200);
-    await takeShot('07_challenges_view.png', 'Módulo de Retos y Metas');
+    // 8. Cambiar a la pestaña "Pronóstico IA" dentro de Estadísticas
+    await clickByText(page, ['pronóstico ia'], 'button');
+    await takeShot('08_stats_ai_forecast.png', 'Pronóstico de Impulso Semanal IA en Estadísticas', 2200);
 
-    // 8. Plantillas (TemplatesView)
-    console.log('Navegando a Plantillas...');
-    await page.evaluate(() => {
-      const tabs = Array.from(document.querySelectorAll('button, a'));
-      const tab = tabs.find((t) => t.textContent?.trim().toLowerCase() === 'plantillas');
-      if (tab) tab.click();
-    });
-    await sleep(1200);
-    await takeShot('08_templates_view.png', 'Biblioteca de Plantillas e IA');
+    // 9. Retos (ChallengesView) con progreso real de Alex
+    await clickByText(page, ['retos'], 'header nav button');
+    await takeShot('09_challenges_view.png', 'Retos Saludables y Progreso de Alex', 1200);
 
-    // 9. Perfil y Configuración (ProfileView)
-    console.log('Navegando a Perfil...');
-    await page.evaluate(() => {
-      const tabs = Array.from(document.querySelectorAll('button, a'));
-      const tab = tabs.find((t) => t.textContent?.trim().toLowerCase() === 'perfil');
-      if (tab) tab.click();
-    });
-    await sleep(1200);
-    await takeShot('09_profile_settings.png', 'Perfil, Widgets de Salud y Temas');
+    // 10. Plantillas (TemplatesView) con Sugerencias IA conectadas
+    await clickByText(page, ['plantillas'], 'header nav button');
+    await takeShot('10_templates_view.png', 'Plantillas y Sugerencias de Hábitos con IA', 2200);
 
-    // 10. Modo Oscuro (Bioluminiscente)
-    console.log('Activando Modo Oscuro...');
+    // 11. Perfil y Widgets de Salud (ProfileView) de Alex usando aria-label exacto
+    await page.evaluate(() => {
+      const profileBtn = document.querySelector('button[aria-label="Perfil y configuración"]');
+      if (profileBtn) profileBtn.click();
+    });
+    await takeShot('11_profile_settings.png', 'Perfil de Alex Vance, Widgets de Salud e Insignias', 1400);
+
+    // 12. Modo Oscuro en Vista Hoy de Alex
+    await clickByText(page, ['hoy'], 'header nav button');
+    await sleep(600);
     await page.evaluate(() => {
       document.documentElement.classList.add('dark');
       localStorage.setItem('impulso_diario_theme', 'DARK');
-      const tabs = Array.from(document.querySelectorAll('button, a'));
-      const tab = tabs.find((t) => t.textContent?.trim().toLowerCase() === 'hoy');
-      if (tab) tab.click();
     });
-    await sleep(1200);
-    await takeShot('10_dark_mode.png', 'Diseño Adaptativo en Modo Oscuro');
+    await takeShot('12_dark_mode.png', 'Vista Hoy de Alex en Modo Oscuro con IA Activa', 1400);
 
   } catch (err) {
     console.error('Error durante captura:', err);
@@ -160,7 +166,7 @@ async function runCapture() {
     await browser.close();
   }
 
-  console.log('\n🎉 ¡Proceso de captura completado!');
+  console.log('\n🎉 ¡Capturas completas con cuenta Alex Vance e IA conectada finalizadas!');
 }
 
 runCapture().catch((err) => {

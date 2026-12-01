@@ -9,6 +9,7 @@ import {
 } from '../types';
 import { getTodayDateString, StorageService } from './storage';
 import { getGreetingFirstName, getTimeOfDayPeriod } from './greeting';
+import { getAiRequestHeaders } from './aiConfig';
 
 const ENCOURAGEMENT_CACHE_PREFIX = 'impulso_diario_ai_encouragement_v1';
 
@@ -113,7 +114,7 @@ export async function requestAiEncouragement(
 
   const res = await fetch('/api/coach/encouragement', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getAiRequestHeaders(),
     body: JSON.stringify({
       trigger,
       userName: firstName,

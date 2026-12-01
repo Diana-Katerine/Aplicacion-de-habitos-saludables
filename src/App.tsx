@@ -39,6 +39,7 @@ const HabitModal = lazy(() => import('./components/habits/HabitModal').then(m =>
 const AuthModal = lazy(() => import('./components/auth/AuthModal').then(m => ({ default: m.AuthModal })));
 const WeeklyReflectionModal = lazy(() => import('./components/today/WeeklyReflectionModal').then(m => ({ default: m.WeeklyReflectionModal })));
 const AccessibilityWidget = lazy(() => import('./components/common/AccessibilityWidget').then(m => ({ default: m.AccessibilityWidget })));
+const AiCoachWidget = lazy(() => import('./components/common/AiCoachWidget').then(m => ({ default: m.AiCoachWidget })));
 
 const THEME_STORAGE_KEY = 'impulso_diario_theme';
 
@@ -73,6 +74,7 @@ export default function App() {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [isWeeklyReflectionOpen, setIsWeeklyReflectionOpen] = useState(false);
+  const [isAiCoachOpen, setIsAiCoachOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [aiEncouragement, setAiEncouragement] = useState<AiEncouragementMessage | null>(null);
   const [isEncouragementLoading, setIsEncouragementLoading] = useState(false);
@@ -1070,6 +1072,7 @@ export default function App() {
           setHabitToEdit(null);
           setIsHabitModalOpen(true);
         }}
+        onOpenAiCoach={() => setIsAiCoachOpen((prev) => !prev)}
         onOpenAuth={(mode = 'login') => {
           setAuthMode(mode);
           setIsAuthModalOpen(true);
@@ -1370,6 +1373,21 @@ export default function App() {
       <Suspense fallback={null}>
         <AccessibilityWidget />
       </Suspense>
+
+      {/* Asistente Interactivo Coach IA */}
+      {user && (
+        <Suspense fallback={null}>
+          <AiCoachWidget
+            user={user}
+            todayHabits={todayHabits}
+            dailyFocus={dailyFocus}
+            categories={categories}
+            isOpenExternal={isAiCoachOpen}
+            onToggleOpen={setIsAiCoachOpen}
+            onAddSuggestedHabit={handleAddSuggestedHabit}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

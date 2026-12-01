@@ -27,6 +27,7 @@ import {
   WeeklyForecastPoint,
 } from '../../types';
 import { formatDate, getDayOfWeek, getTodayDateString } from '../../services/storage';
+import { getAiRequestHeaders } from '../../services/aiConfig';
 
 interface Props {
   habits: Habit[];
@@ -207,7 +208,7 @@ export const MomentumForecast: React.FC<Props> = ({
       try {
         const res = await fetch('/api/forecast/momentum', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAiRequestHeaders(),
           body: JSON.stringify({
             timezone: historicalPayload.timezone,
             weekdayHistory: historicalPayload.weekdayHistory,

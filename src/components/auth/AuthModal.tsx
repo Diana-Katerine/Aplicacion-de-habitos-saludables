@@ -78,6 +78,9 @@ export const AuthModal: React.FC<Props> = ({
         });
       }
       StorageService.setUser(result.user);
+      if (StorageService.getHabits(result.user.id).length === 0) {
+        StorageService.seedUserRichDataset(result.user.id, result.user.timezone);
+      }
       onSuccess(result.user);
       onClose();
     } catch {

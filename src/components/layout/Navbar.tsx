@@ -12,6 +12,7 @@ import {
   Sun,
   Moon,
   LogOut,
+  Sparkles,
 } from 'lucide-react';
 import { User, ViewRoute } from '../../types';
 import { ActionHint } from '../common/ActionHint';
@@ -23,6 +24,7 @@ interface Props {
   onToggleTheme?: () => void;
   onNavigate: (route: ViewRoute | 'landing') => void;
   onOpenCreateModal: () => void;
+  onOpenAiCoach?: () => void;
   onOpenAuth: (mode?: 'login' | 'register') => void;
   onLogout: () => void;
 }
@@ -34,6 +36,7 @@ export const Navbar: React.FC<Props> = ({
   onToggleTheme,
   onNavigate,
   onOpenCreateModal,
+  onOpenAiCoach,
   onOpenAuth,
   onLogout,
 }) => {
@@ -140,6 +143,25 @@ export const Navbar: React.FC<Props> = ({
 
           {user ? (
             <>
+              {onOpenAiCoach && (
+                <ActionHint
+                  message="Conversa con tu Coach IA sobre tus hábitos y rachas"
+                  tone="accent"
+                  position="bottom"
+                  align="center"
+                  className="hidden sm:inline-flex"
+                >
+                  <button
+                    type="button"
+                    onClick={onOpenAiCoach}
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-300/80 dark:border-emerald-700/80 text-emerald-700 dark:text-emerald-300 text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 transition-colors"
+                  >
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>Coach IA</span>
+                  </button>
+                </ActionHint>
+              )}
+
               <ActionHint
                 message="Abrirá el formulario para crear un nuevo hábito"
                 tone="accent"
@@ -280,6 +302,19 @@ export const Navbar: React.FC<Props> = ({
           })}
 
           <div className="pt-3 mt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            {onOpenAiCoach && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenAiCoach();
+                }}
+                className="w-full min-h-[44px] py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Abrir Coach IA</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

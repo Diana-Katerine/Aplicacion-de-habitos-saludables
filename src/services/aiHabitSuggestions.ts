@@ -6,6 +6,7 @@ import {
   User,
 } from '../types';
 import { getGreetingFirstName } from './greeting';
+import { getAiRequestHeaders } from './aiConfig';
 
 const SUGGESTIONS_CACHE_PREFIX = 'impulso_diario_ai_habit_suggestions_v1';
 
@@ -155,7 +156,7 @@ export async function requestAiHabitSuggestions(
 
   const res = await fetch('/api/habits/suggestions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getAiRequestHeaders(),
     body: JSON.stringify({
       userName: getGreetingFirstName(user.fullName, user.email),
       categories: profiles.map((p) => ({
