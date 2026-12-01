@@ -25,6 +25,7 @@ import type { JournalSavePayload } from './components/habits/HabitModal';
 import { getMoodMeta } from './services/journaling';
 import { ToastContainer, ToastMessage } from './components/common/Toast';
 import { triggerCelebrationConfetti } from './services/confetti';
+import { apiService } from './services/apiService';
 
 // Lazy loading modular de vistas y modales para optimizar la carga inicial en intranet
 const TodayView = lazy(() => import('./components/today/TodayView').then(m => ({ default: m.TodayView })));
@@ -108,6 +109,7 @@ export default function App() {
       setUser(savedUser);
       setCurrentRoute('today');
       refreshData(savedUser);
+      void syncUserWithApi(savedUser);
     } else {
       // By default show Landing page with interactive demo or 1-click demo entry
       setCurrentRoute('landing');
@@ -291,6 +293,42 @@ export default function App() {
     }
   };
 
+  const syncUserWithApi = async (currentUser: User) => {
+    if (!apiService.isAuthenticated()) return;
+    try {
+      const [meRes, habitsRes, logsRes, catsRes] = await Promise.allSettled([
+        apiService.getMe(),
+        apiService.getHabits(),
+        apiService.getLogs(),
+        apiService.getCategories(),
+      ]);
+
+      if (meRes.status === 'fulfilled' && meRes.value.user) {
+        const remoteUser = meRes.value.user;
+        const merged = { ...currentUser, ...remoteUser };
+        setUser(merged);
+        StorageService.setUser(merged);
+      }
+
+      if (habitsRes.status === 'fulfilled' && habitsRes.value.habits && habitsRes.value.habits.length > 0) {
+        StorageService.setServerHabits(currentUser.id, habitsRes.value.habits);
+      }
+
+      if (logsRes.status === 'fulfilled' && logsRes.value.logs && logsRes.value.logs.length > 0) {
+        StorageService.setServerLogs(currentUser.id, logsRes.value.logs);
+      }
+
+      if (catsRes.status === 'fulfilled' && catsRes.value.categories && catsRes.value.categories.length > 0) {
+        setCategories(catsRes.value.categories);
+        StorageService.saveCategories(catsRes.value.categories);
+      }
+
+      refreshData(currentUser);
+    } catch (err) {
+      console.warn('Sync with API error:', err);
+    }
+  };
+
   const addToast = (toast: Omit<ToastMessage, 'id'>) => {
     const id = `t-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     setToasts((prev) => [...prev, { ...toast, id }]);
@@ -324,6 +362,23 @@ export default function App() {
         forceCompleted,
         user.timezone
       );
+
+      // Sincronización en segundo plano con endpoint real POST /api/logs
+      if (apiService.isAuthenticated()) {
+        apiService
+          .logHabit({
+            habitId,
+            logDate: result.log.logDate,
+            completedValue: result.log.completedValue,
+            isCompleted: result.log.isCompleted,
+            energyLevel: result.log.energyLevel,
+            moodTag: result.log.moodTag,
+            journalEntry: result.log.journalEntry,
+          })
+          .catch((apiErr) => {
+            console.warn('Sync check-in to API error:', apiErr);
+          });
+      }
 
       refreshData(user, true);
 
@@ -385,6 +440,18 @@ export default function App() {
               return next;
             });
             StorageService.checkInHabit(user.id, habitId, undefined, false, user.timezone);
+            if (apiService.isAuthenticated()) {
+              apiService
+                .logHabit({
+                  habitId,
+                  logDate: result.log.logDate,
+                  completedValue: 0,
+                  isCompleted: false,
+                })
+                .catch((apiErr) => {
+                  console.warn('Sync undo to API error:', apiErr);
+                });
+            }
             refreshData(user);
             addToast({
               type: 'undo',
@@ -418,7 +485,7 @@ export default function App() {
   // Save Contextual Journal (Energy 1-5, Mood Tag, optional quick note)
   const handleSaveJournal = (habitId: string, payload: JournalSavePayload) => {
     if (!user) return;
-    StorageService.saveLogContext(
+    const savedLog = StorageService.saveLogContext(
       user.id,
       habitId,
       {
@@ -428,6 +495,22 @@ export default function App() {
       },
       user.timezone
     );
+
+    if (apiService.isAuthenticated() && savedLog) {
+      apiService
+        .logHabit({
+          habitId,
+          logDate: savedLog.logDate,
+          completedValue: savedLog.completedValue,
+          isCompleted: savedLog.isCompleted,
+          energyLevel: payload.energyLevel,
+          moodTag: payload.moodTag,
+          journalEntry: payload.journalEntry,
+        })
+        .catch((apiErr) => {
+          console.warn('Sync journal to API error:', apiErr);
+        });
+    }
 
     if (payload.appendToRitualNotes && payload.journalEntry?.trim()) {
       const targetHabit = allHabits.find((h) => h.id === habitId);
@@ -440,6 +523,11 @@ export default function App() {
         const appended = `- **${dateLabel}:** ${payload.journalEntry.trim()}`;
         const nextNotes = existingNotes ? `${existingNotes}\n${appended}` : appended;
         StorageService.updateHabit(user.id, habitId, { notes: nextNotes.slice(0, 2000) });
+        if (apiService.isAuthenticated()) {
+          apiService
+            .updateHabit(habitId, { notes: nextNotes.slice(0, 2000) })
+            .catch((apiErr) => console.warn('Sync notes to API error:', apiErr));
+        }
       }
     }
 
@@ -478,7 +566,7 @@ export default function App() {
   };
 
   // Save Habit (create or update)
-  const handleSaveHabit = (habitData: {
+  const handleSaveHabit = async (habitData: {
     title: string;
     categoryId: number;
     targetValue: number;
@@ -493,27 +581,71 @@ export default function App() {
     if (!user) return;
     const { todayContext, ...habitFields } = habitData;
 
-    if (habitToEdit) {
-      StorageService.updateHabit(user.id, habitToEdit.id, habitFields);
-      if (todayContext) {
-        StorageService.saveLogContext(
-          user.id,
-          habitToEdit.id,
-          todayContext,
-          user.timezone
-        );
+    try {
+      if (habitToEdit) {
+        if (apiService.isAuthenticated()) {
+          try {
+            await apiService.updateHabit(habitToEdit.id, {
+              title: habitFields.title,
+              categoryId: habitFields.categoryId,
+              targetValue: habitFields.targetValue,
+              unitLabel: habitFields.unitLabel,
+              scheduledDays: habitFields.scheduledDays,
+              reminderTime: habitFields.reminderTime,
+              notes: habitFields.notes,
+              isActive: habitFields.isActive,
+            });
+          } catch (apiErr) {
+            console.warn('API updateHabit error:', apiErr);
+          }
+        }
+        StorageService.updateHabit(user.id, habitToEdit.id, habitFields);
+        if (todayContext) {
+          StorageService.saveLogContext(
+            user.id,
+            habitToEdit.id,
+            todayContext,
+            user.timezone
+          );
+        }
+        addToast({
+          type: 'success',
+          title: 'Hábito actualizado',
+          description: `Los cambios en "${habitData.title}" fueron guardados.`,
+        });
+      } else {
+        let createdId: string | undefined;
+        if (apiService.isAuthenticated()) {
+          try {
+            const apiRes = await apiService.createHabit({
+              title: habitFields.title,
+              categoryId: habitFields.categoryId,
+              targetValue: habitFields.targetValue,
+              unitLabel: habitFields.unitLabel,
+              scheduledDays: habitFields.scheduledDays,
+              reminderTime: habitFields.reminderTime,
+              notes: habitFields.notes,
+            });
+            createdId = apiRes.habit?.id;
+          } catch (apiErr) {
+            console.warn('API createHabit error:', apiErr);
+          }
+        }
+        StorageService.createHabit(user.id, {
+          ...habitFields,
+          ...(createdId ? { id: createdId } : {}),
+        });
+        addToast({
+          type: 'success',
+          title: 'Hábito creado con éxito',
+          description: `"${habitData.title}" ya forma parte de tu rutina.`,
+        });
       }
+    } catch (err: any) {
       addToast({
-        type: 'success',
-        title: 'Hábito actualizado',
-        description: `Los cambios en "${habitData.title}" fueron guardados.`,
-      });
-    } else {
-      StorageService.createHabit(user.id, habitFields);
-      addToast({
-        type: 'success',
-        title: 'Hábito creado con éxito',
-        description: `"${habitData.title}" ya forma parte de tu rutina.`,
+        type: 'error',
+        title: 'Error al guardar',
+        description: err?.message || 'No se pudo guardar el hábito.',
       });
     }
 
@@ -528,6 +660,12 @@ export default function App() {
     if (!habit) return;
 
     const newStatus = !habit.isActive;
+    if (apiService.isAuthenticated()) {
+      apiService.updateHabit(habitId, { isActive: newStatus }).catch((apiErr) => {
+        console.warn('API updateHabit status error:', apiErr);
+      });
+    }
+
     StorageService.updateHabit(user.id, habitId, { isActive: newStatus });
     refreshData(user);
 
@@ -551,6 +689,13 @@ export default function App() {
   const handleDeleteHabit = (habitId: string) => {
     if (!user) return;
     const habit = allHabits.find((h) => h.id === habitId);
+
+    if (apiService.isAuthenticated()) {
+      apiService.deleteHabit(habitId).catch((apiErr) => {
+        console.warn('API deleteHabit error:', apiErr);
+      });
+    }
+
     StorageService.deleteHabit(user.id, habitId);
     refreshData(user);
 
@@ -562,12 +707,32 @@ export default function App() {
   };
 
   // Add Template
-  const handleAddTemplate = (templateId: string) => {
+  const handleAddTemplate = async (templateId: string) => {
     if (!user) {
       setIsAuthModalOpen(true);
       return;
     }
+    const template = StorageService.getTemplates().find((t) => t.id === templateId);
+    let apiHabitId: string | undefined;
+    if (template && apiService.isAuthenticated()) {
+      try {
+        const apiRes = await apiService.createHabit({
+          title: template.title,
+          categoryId: template.categoryId,
+          targetValue: template.targetValue,
+          unitLabel: template.unitLabel,
+          scheduledDays: template.scheduledDays,
+        });
+        apiHabitId = apiRes.habit?.id;
+      } catch (apiErr) {
+        console.warn('API createHabit template error:', apiErr);
+      }
+    }
     const habit = StorageService.addTemplateToUser(user.id, templateId);
+    if (apiHabitId && habit) {
+      habit.id = apiHabitId;
+      StorageService.updateHabit(user.id, habit.id, { id: apiHabitId });
+    }
     refreshData(user);
 
     addToast({
@@ -578,12 +743,32 @@ export default function App() {
   };
 
   // Add AI Suggested Habit
-  const handleAddSuggestedHabit = (suggestion: AiHabitSuggestion) => {
+  const handleAddSuggestedHabit = async (suggestion: AiHabitSuggestion) => {
     if (!user) {
       setIsAuthModalOpen(true);
       return;
     }
+    let apiHabitId: string | undefined;
+    if (apiService.isAuthenticated()) {
+      try {
+        const apiRes = await apiService.createHabit({
+          title: suggestion.title,
+          categoryId: suggestion.categoryId,
+          targetValue: suggestion.targetValue,
+          unitLabel: suggestion.unitLabel,
+          scheduledDays: suggestion.scheduledDays,
+          reminderTime: suggestion.reminderTime,
+        });
+        apiHabitId = apiRes.habit?.id;
+      } catch (apiErr) {
+        console.warn('API createHabit suggestion error:', apiErr);
+      }
+    }
     const habit = StorageService.addSuggestedHabit(user.id, suggestion);
+    if (apiHabitId && habit) {
+      habit.id = apiHabitId;
+      StorageService.updateHabit(user.id, habit.id, { id: apiHabitId });
+    }
     refreshData(user);
 
     addToast({
@@ -644,6 +829,7 @@ export default function App() {
 
   // Logout
   const handleLogout = (openLogin = false) => {
+    apiService.logout();
     StorageService.setUser(null);
     setUser(null);
     setCurrentRoute('landing');

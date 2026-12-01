@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { X, AlertCircle, CheckCircle2, ArrowLeft, KeyRound } from 'lucide-react';
+import { X, AlertCircle, CheckCircle2, ArrowLeft, KeyRound, Loader2 } from 'lucide-react';
 import { User } from '../../types';
 import { detectBrowserTimezone, StorageService } from '../../services/storage';
 import { deriveNameFromEmail, isGenericPlaceholderName, resolveDisplayName } from '../../services/greeting';
 import { ActionHint } from '../common/ActionHint';
+import { apiService } from '../../services/apiService';
 
 interface Props {
   isOpen: boolean;
@@ -25,6 +26,7 @@ export const AuthModal: React.FC<Props> = ({
   const [password, setPassword] = useState('');
   const [selectedStarterHabit, setSelectedStarterHabit] = useState('tpl-1');
   const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // States for password recovery flow (HU #7)
   const [forgotStep, setForgotStep] = useState<'request' | 'verify'>('request');
@@ -56,10 +58,36 @@ export const AuthModal: React.FC<Props> = ({
 
   if (!isOpen) return null;
 
-  const handleDemoLogin = () => {
-    const user = StorageService.getOrCreateDemoUser();
-    onSuccess(user);
-    onClose();
+  const handleDemoLogin = async () => {
+    setIsSubmitting(true);
+    setError(null);
+    const demoEmail = 'alex.vance@impulsodiario.com';
+    const demoPassword = 'DemoPassword123!';
+    try {
+      let result;
+      try {
+        result = await apiService.login({ email: demoEmail, password: demoPassword });
+      } catch {
+        // Si el usuario demo no existe aún en el backend, lo registramos
+        result = await apiService.register({
+          email: demoEmail,
+          password: demoPassword,
+          fullName: 'Alex Vance',
+          timezone: detectBrowserTimezone(),
+          themePreference: 'LIGHT',
+        });
+      }
+      StorageService.setUser(result.user);
+      onSuccess(result.user);
+      onClose();
+    } catch {
+      // Si la API no está disponible o falla, fallback seguro a datos locales demo
+      const user = StorageService.getOrCreateDemoUser();
+      onSuccess(user);
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleRequestResetCode = (e: React.FormEvent) => {
@@ -99,13 +127,18 @@ export const AuthModal: React.FC<Props> = ({
     setMode('login');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !password.trim()) {
       setError('Por favor completa todos los campos.');
+      return;
+    }
+
+    if (mode === 'register' && password.length < 6) {
+      setError('La contraseña debe tener al menos 6 caracteres.');
       return;
     }
 
@@ -139,33 +172,58 @@ export const AuthModal: React.FC<Props> = ({
       typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
         ? 'DARK'
         : 'LIGHT';
-    const newUser: User = {
-      id: savedProfile?.id || `usr-${Date.now()}`,
-      email: trimmedEmail,
-      fullName: resolvedName,
-      timezone,
-      themePreference: activeTheme,
-      role: 'USER',
-      createdAt: new Date().toISOString(),
-      reminderEnabled: true,
-      reminderMorningTime: '08:00',
-      reminderEveningTime: '21:00',
-    };
 
-    StorageService.saveAccountProfile(trimmedEmail, resolvedName, timezone, newUser.id);
-    StorageService.setUser(newUser);
-    StorageService.initializeSeedData(newUser.id, false);
+    setIsSubmitting(true);
 
-    if (mode === 'register' && selectedStarterHabit) {
-      try {
-        StorageService.addTemplateToUser(newUser.id, selectedStarterHabit);
-      } catch (err) {
-        console.error(err);
+    try {
+      if (mode === 'login') {
+        const result = await apiService.login({
+          email: trimmedEmail,
+          password,
+        });
+
+        StorageService.saveAccountProfile(trimmedEmail, result.user.fullName || resolvedName, timezone, result.user.id);
+        StorageService.setUser(result.user);
+        onSuccess(result.user);
+        onClose();
+      } else {
+        const result = await apiService.register({
+          email: trimmedEmail,
+          password,
+          fullName: resolvedName,
+          timezone,
+          themePreference: activeTheme,
+        });
+
+        StorageService.saveAccountProfile(trimmedEmail, resolvedName, timezone, result.user.id);
+        StorageService.setUser(result.user);
+        StorageService.initializeSeedData(result.user.id, false);
+
+        if (selectedStarterHabit) {
+          try {
+            const template = StorageService.getTemplates().find((t) => t.id === selectedStarterHabit);
+            if (template) {
+              await apiService.createHabit({
+                title: template.title,
+                categoryId: template.categoryId,
+                targetValue: template.targetValue,
+                unitLabel: template.unitLabel,
+                scheduledDays: template.scheduledDays,
+              });
+            }
+          } catch (createErr) {
+            console.warn('No se pudo registrar hábito inicial en la API:', createErr);
+          }
+        }
+
+        onSuccess(result.user);
+        onClose();
       }
+    } catch (err: any) {
+      setError(err?.message || 'Error al conectar con el servidor.');
+    } finally {
+      setIsSubmitting(false);
     }
-
-    onSuccess(newUser);
-    onClose();
   };
 
   return (
@@ -416,9 +474,17 @@ export const AuthModal: React.FC<Props> = ({
 
             <button
               type="submit"
-              className="w-full mt-2 py-3 rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-[15px] font-medium transition-colors cursor-pointer shadow-sm"
+              disabled={isSubmitting}
+              className="w-full mt-2 py-3 rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-[15px] font-medium transition-colors cursor-pointer shadow-sm flex items-center justify-center gap-2"
             >
-              {mode === 'login' ? 'Entrar a mi cuenta' : 'Crear cuenta y comenzar'}
+              {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>
+                {isSubmitting
+                  ? 'Conectando...'
+                  : mode === 'login'
+                  ? 'Entrar a mi cuenta'
+                  : 'Crear cuenta y comenzar'}
+              </span>
             </button>
           </form>
         )}

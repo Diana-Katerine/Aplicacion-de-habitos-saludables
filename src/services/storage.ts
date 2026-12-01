@@ -1151,6 +1151,25 @@ export class StorageService {
     return [];
   }
 
+  static getAllLogs(): HabitLog[] {
+    try {
+      const data = localStorage.getItem(STORAGE_KEYS.LOGS);
+      return data ? JSON.parse(data) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  static setServerHabits(userId: string, serverHabits: Habit[]): void {
+    const allHabits = this.getAllHabits().filter((h) => h.userId !== userId);
+    this.saveHabits([...allHabits, ...serverHabits]);
+  }
+
+  static setServerLogs(userId: string, serverLogs: HabitLog[]): void {
+    const allLogs = this.getAllLogs().filter((l) => l.userId !== userId);
+    this.saveLogs([...allLogs, ...serverLogs]);
+  }
+
   static saveLogs(logs: HabitLog[]): void {
     localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
   }
