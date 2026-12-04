@@ -116,6 +116,15 @@ export const HabitModal: React.FC<Props> = ({
     setErrors({});
   }, [habitToEdit, journalHabit, journalLog, mode, isOpen, categories]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const toggleDay = (day: DayOfWeek) => {
@@ -156,8 +165,18 @@ export const HabitModal: React.FC<Props> = ({
       newErrors.title = 'El título no puede exceder los 60 caracteres.';
     }
 
-    if (targetValue <= 0) {
-      newErrors.targetValue = 'La meta debe ser un número mayor a 0.';
+    if (!Number.isFinite(targetValue) || targetValue <= 0 || targetValue > 10000) {
+      newErrors.targetValue = 'La meta debe ser un número válido entre 1 y 10,000.';
+    }
+
+    if (!unitLabel.trim()) {
+      newErrors.unitLabel = 'Indica una unidad de medida (ej. vasos, minutos, páginas).';
+    } else if (unitLabel.trim().length > 30) {
+      newErrors.unitLabel = 'La unidad de medida no puede exceder los 30 caracteres.';
+    }
+
+    if (reminderTime.trim() && !/^([01]\d|2[0-3]):[0-5]\d$/.test(reminderTime.trim())) {
+      newErrors.reminderTime = 'La hora debe tener formato válido HH:MM.';
     }
 
     if (scheduledDays.length === 0) {
@@ -214,7 +233,12 @@ export const HabitModal: React.FC<Props> = ({
   if (mode === 'journal' && journalHabit) {
     const habitCategory = categories.find((c) => c.id === journalHabit.categoryId);
     return (
-      <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-[#17191c]/35 dark:bg-[#050709]/75 backdrop-blur-sm overflow-y-auto">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Diario contextual del hábito"
+        className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-[#17191c]/35 dark:bg-[#050709]/75 backdrop-blur-sm overflow-y-auto"
+      >
         <div className="relative w-full max-w-lg max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overscroll-contain steep-modal p-5 sm:p-8 my-auto">
           <div className="flex items-start justify-between gap-3 pb-4 border-b border-[#ececec] dark:border-[#252e3a]">
             <div className="min-w-0">
@@ -388,7 +412,12 @@ export const HabitModal: React.FC<Props> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-[#17191c]/35 dark:bg-[#050709]/75 backdrop-blur-sm overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={habitToEdit ? 'Editar hábito' : 'Crear nuevo hábito'}
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-[#17191c]/35 dark:bg-[#050709]/75 backdrop-blur-sm overflow-y-auto"
+    >
       <div className="relative w-full max-w-xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overscroll-contain steep-modal p-5 sm:p-8 my-auto">
         <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#ececec] dark:border-[#252e3a]">
           <h2 className="font-signifier font-normal text-[24px] sm:text-[28px] leading-[1.2] text-[#17191c] dark:text-[#f1f5f9] min-w-0">
@@ -503,9 +532,12 @@ export const HabitModal: React.FC<Props> = ({
                 min="1"
                 max="9999"
                 value={targetValue}
-                onChange={(e) => setTargetValue(parseInt(e.target.value) || 1)}
+                onChange={(e) => setTargetValue(parseInt(e.target.value) || 0)}
                 className="w-full px-4 py-2.5 rounded-[16px] bg-white dark:bg-[#1b222b] border border-[#ececec] dark:border-[#252e3a] text-[#17191c] dark:text-[#f1f5f9] text-[15px] focus:outline-none focus:border-[#17191c] dark:focus:border-[#34d399] tabular-nums"
               />
+              {errors.targetValue && (
+                <p className="text-[12px] text-[#b91c1c] dark:text-[#fca5a5] mt-1">{errors.targetValue}</p>
+              )}
             </div>
 
             <div>
@@ -520,6 +552,9 @@ export const HabitModal: React.FC<Props> = ({
                 placeholder="vez, vasos, min, km..."
                 className="w-full px-4 py-2.5 rounded-[16px] bg-white dark:bg-[#1b222b] border border-[#ececec] dark:border-[#252e3a] text-[#17191c] dark:text-[#f1f5f9] placeholder-[#a3a6af] dark:placeholder-[#6f7a8a] text-[15px] focus:outline-none focus:border-[#17191c] dark:focus:border-[#34d399]"
               />
+              {errors.unitLabel && (
+                <p className="text-[12px] text-[#b91c1c] dark:text-[#fca5a5] mt-1">{errors.unitLabel}</p>
+              )}
             </div>
           </div>
 

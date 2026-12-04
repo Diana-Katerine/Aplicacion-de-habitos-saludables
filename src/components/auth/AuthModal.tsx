@@ -45,6 +45,8 @@ export const AuthModal: React.FC<Props> = ({
     setGeneratedCodeHint(null);
     if (isOpen) {
       setHasManualNameEdit(false);
+    } else {
+      setPassword('');
     }
   }, [initialMode, isOpen]);
 
@@ -55,6 +57,15 @@ export const AuthModal: React.FC<Props> = ({
       setFullName(savedName);
     }
   }, [email, isOpen, hasManualNameEdit]);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -112,7 +123,7 @@ export const AuthModal: React.FC<Props> = ({
     );
   };
 
-  const handleConfirmPasswordReset = (e: React.FormEvent) => {
+  const handleConfirmPasswordReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSuccessNotice(null);
@@ -124,10 +135,18 @@ export const AuthModal: React.FC<Props> = ({
       return;
     }
 
-    setSuccessNotice('¡Tu contraseña ha sido actualizada con éxito! Ahora puedes iniciar sesión.');
-    setPassword(newPassword);
-    setForgotStep('request');
-    setMode('login');
+    setIsSubmitting(true);
+    try {
+      await apiService.resetPassword({ email: trimmedEmail, newPassword });
+      setSuccessNotice('¡Tu contraseña ha sido actualizada con éxito! Ahora puedes iniciar sesión.');
+      setPassword(newPassword);
+      setForgotStep('request');
+      setMode('login');
+    } catch (err: any) {
+      setError(err?.message || 'No se pudo actualizar la contraseña en el servidor.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -140,33 +159,8 @@ export const AuthModal: React.FC<Props> = ({
       return;
     }
 
-    if (mode === 'register' && password.length < 6) {
-      setError('La contraseña debe tener al menos 6 caracteres.');
-      return;
-    }
-
-    const savedProfile = StorageService.getSavedAccountProfile(trimmedEmail);
-    const typedName = fullName.trim();
-
-    if (typedName && isGenericPlaceholderName(typedName)) {
-      setError('Por favor escribe tu nombre real para poder saludarte por tu nombre.');
-      return;
-    }
-
-    const candidateName =
-      (typedName && !isGenericPlaceholderName(typedName) ? typedName : '') ||
-      (savedProfile && !isGenericPlaceholderName(savedProfile.fullName) ? savedProfile.fullName : '') ||
-      deriveNameFromEmail(trimmedEmail);
-
-    const resolvedName = resolveDisplayName(candidateName, trimmedEmail);
-
-    if (mode === 'register' && !typedName) {
-      setError('Por favor introduce tu nombre completo.');
-      return;
-    }
-
-    if (!resolvedName || isGenericPlaceholderName(resolvedName)) {
-      setError('Por favor escribe tu nombre para poder saludarte por tu nombre.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Por favor ingresa un correo electrónico válido.');
       return;
     }
 
@@ -176,52 +170,92 @@ export const AuthModal: React.FC<Props> = ({
         ? 'DARK'
         : 'LIGHT';
 
-    setIsSubmitting(true);
-
-    try {
-      if (mode === 'login') {
+    // En modo LOGIN solo validamos correo y contraseña contra la API (sin exigir nombre)
+    if (mode === 'login') {
+      setIsSubmitting(true);
+      try {
         const result = await apiService.login({
           email: trimmedEmail,
           password,
         });
 
-        StorageService.saveAccountProfile(trimmedEmail, result.user.fullName || resolvedName, timezone, result.user.id);
-        StorageService.setUser(result.user);
-        onSuccess(result.user);
-        onClose();
-      } else {
-        const result = await apiService.register({
-          email: trimmedEmail,
-          password,
-          fullName: resolvedName,
+        StorageService.saveAccountProfile(
+          trimmedEmail,
+          result.user.fullName || deriveNameFromEmail(trimmedEmail) || 'Usuario',
           timezone,
-          themePreference: activeTheme,
-        });
-
-        StorageService.saveAccountProfile(trimmedEmail, resolvedName, timezone, result.user.id);
+          result.user.id
+        );
         StorageService.setUser(result.user);
-        StorageService.initializeSeedData(result.user.id, false);
-
-        if (selectedStarterHabit) {
-          try {
-            const template = StorageService.getTemplates().find((t) => t.id === selectedStarterHabit);
-            if (template) {
-              await apiService.createHabit({
-                title: template.title,
-                categoryId: template.categoryId,
-                targetValue: template.targetValue,
-                unitLabel: template.unitLabel,
-                scheduledDays: template.scheduledDays,
-              });
-            }
-          } catch (createErr) {
-            console.warn('No se pudo registrar hábito inicial en la API:', createErr);
-          }
-        }
-
         onSuccess(result.user);
         onClose();
+      } catch (err: any) {
+        const msg = err?.message || 'Error al conectar con el servidor.';
+        setError(
+          msg.includes('Credenciales inválidas')
+            ? 'Credenciales inválidas. Verifica tu correo y contraseña, o crea una cuenta nueva si aún no te has registrado.'
+            : msg
+        );
+      } finally {
+        setIsSubmitting(false);
       }
+      return;
+    }
+
+    // En modo REGISTRO sí validamos contraseña mínima y nombre completo
+    if (password.length < 6) {
+      setError('La contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+
+    const savedProfile = StorageService.getSavedAccountProfile(trimmedEmail);
+    const typedName = fullName.trim();
+
+    if (!typedName) {
+      setError('Por favor introduce tu nombre completo.');
+      return;
+    }
+
+    if (isGenericPlaceholderName(typedName)) {
+      setError('Por favor escribe tu nombre real para poder saludarte por tu nombre.');
+      return;
+    }
+
+    const resolvedName = resolveDisplayName(typedName, trimmedEmail) || typedName;
+
+    setIsSubmitting(true);
+
+    try {
+      const result = await apiService.register({
+        email: trimmedEmail,
+        password,
+        fullName: resolvedName,
+        timezone,
+        themePreference: activeTheme,
+      });
+
+      StorageService.saveAccountProfile(trimmedEmail, resolvedName, timezone, result.user.id);
+      StorageService.setUser(result.user);
+      StorageService.initializeSeedData(result.user.id, false);
+
+      if (selectedStarterHabit) {
+        try {
+          const template = StorageService.getTemplates().find((t) => t.id === selectedStarterHabit);
+          if (template) {
+            await apiService.createHabit({
+              title: template.title,
+              categoryId: template.categoryId,
+              targetValue: template.targetValue,
+              unitLabel: template.unitLabel,
+              scheduledDays: template.scheduledDays,
+            });
+          }
+        } catch (createErr) {
+          console.warn('No se pudo registrar hábito inicial en la API:', createErr);
+        }
+      }
+
+      onSuccess(result.user);
+      onClose();
     } catch (err: any) {
       setError(err?.message || 'Error al conectar con el servidor.');
     } finally {
@@ -230,7 +264,12 @@ export const AuthModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-[#17191c]/35 dark:bg-[#050709]/75 backdrop-blur-sm overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Autenticación de cuenta"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-[#17191c]/35 dark:bg-[#050709]/75 backdrop-blur-sm overflow-y-auto"
+    >
       <div className="relative w-full max-w-md steep-modal p-5 sm:p-8 my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overscroll-contain">
         <ActionHint
           message="Cerrará esta ventana sin iniciar sesión"
@@ -374,21 +413,23 @@ export const AuthModal: React.FC<Props> = ({
         ) : (
           /* LOGIN & REGISTER MODES */
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-            <div>
-              <label className="block text-[13px] text-[#777b86] dark:text-[#9aa4b2] mb-1.5">
-                {mode === 'register' ? 'Nombre completo' : 'Tu nombre'}
-              </label>
-              <input
-                type="text"
-                value={fullName}
-                onChange={(e) => {
-                  setHasManualNameEdit(true);
-                  setFullName(e.target.value);
-                }}
-                placeholder="Ej: Diana Pérez"
-                className="w-full px-4 py-2.5 rounded-[16px] bg-white dark:bg-[#1b222b] border border-[#ececec] dark:border-[#252e3a] text-[#17191c] dark:text-[#f1f5f9] placeholder-[#a3a6af] dark:placeholder-[#6f7a8a] text-[15px] focus:outline-none focus:border-[#17191c] dark:focus:border-[#34d399]"
-              />
-            </div>
+            {mode === 'register' && (
+              <div>
+                <label className="block text-[13px] text-[#777b86] dark:text-[#9aa4b2] mb-1.5">
+                  Nombre completo
+                </label>
+                <input
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => {
+                    setHasManualNameEdit(true);
+                    setFullName(e.target.value);
+                  }}
+                  placeholder="Ej: Diana Pérez"
+                  className="w-full px-4 py-2.5 rounded-[16px] bg-white dark:bg-[#1b222b] border border-[#ececec] dark:border-[#252e3a] text-[#17191c] dark:text-[#f1f5f9] placeholder-[#a3a6af] dark:placeholder-[#6f7a8a] text-[15px] focus:outline-none focus:border-[#17191c] dark:focus:border-[#34d399]"
+                />
+              </div>
+            )}
 
             <div>
               <label className="block text-[13px] text-[#777b86] dark:text-[#9aa4b2] mb-1.5">

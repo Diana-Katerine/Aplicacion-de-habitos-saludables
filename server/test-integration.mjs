@@ -192,6 +192,13 @@ async function runIntegrationSuite() {
   assert(cats.status === 200, 'Obtención de categorías retorna 200 OK');
   assert(Array.isArray(cats.data?.categories) && cats.data.categories.length >= 5, 'Retorna las categorías requeridas del sistema');
 
+  const badCatColor = await request(activeUrl, '/categories', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token1}` },
+    body: JSON.stringify({ name: 'Color Malo', colorHex: 'rojo' }),
+  });
+  assert(badCatColor.status === 400, 'Rechaza categoría con formato de color hexadecimal inválido (400 Bad Request)');
+
   const newCat = await request(activeUrl, '/categories', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token1}` },
@@ -199,6 +206,13 @@ async function runIntegrationSuite() {
   });
   assert(newCat.status === 201, 'Creación de categoría personalizada retorna 201 Created');
   const customCategoryId = newCat.data?.category?.id;
+
+  const dupCat = await request(activeUrl, '/categories', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token1}` },
+    body: JSON.stringify({ name: 'Lectura Diaria', colorHex: '#8B5CF6' }),
+  });
+  assert(dupCat.status === 409, 'Rechaza creación de categoría duplicada (409 Conflict)');
 
   // --- 4. CICLO DE VIDA DE HÁBITOS (CRUD) ---
   console.log('\n--- 4. Pruebas de Integración de Hábitos (CRUD) ---');
@@ -208,6 +222,27 @@ async function runIntegrationSuite() {
     body: JSON.stringify({ title: '', categoryId: 1 }),
   });
   assert(invalidHabit.status === 400, 'Rechaza creación de hábito con título vacío (400 Bad Request)');
+
+  const badTargetHabit = await request(activeUrl, '/habits', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token1}` },
+    body: JSON.stringify({ title: 'Agua', categoryId: 1, targetValue: -5 }),
+  });
+  assert(badTargetHabit.status === 400, 'Rechaza meta diaria menor o igual a 0 (400 Bad Request)');
+
+  const badDaysHabit = await request(activeUrl, '/habits', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token1}` },
+    body: JSON.stringify({ title: 'Agua', categoryId: 1, scheduledDays: [9] }),
+  });
+  assert(badDaysHabit.status === 400, 'Rechaza días programados fuera del rango 1-7 (400 Bad Request)');
+
+  const badTimeHabit = await request(activeUrl, '/habits', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token1}` },
+    body: JSON.stringify({ title: 'Agua', categoryId: 1, reminderTime: '29:99' }),
+  });
+  assert(badTimeHabit.status === 400, 'Rechaza hora de recordatorio inválida (400 Bad Request)');
 
   const createHabit = await request(activeUrl, '/habits', {
     method: 'POST',
@@ -247,6 +282,27 @@ async function runIntegrationSuite() {
   // --- 5. CHECK-IN Y BITÁCORA CONTEXTUAL (LOGS) ---
   console.log('\n--- 5. Pruebas de Registro Diario (Check-in, Energía y Diario) ---');
   const todayStr = new Date().toISOString().split('T')[0];
+
+  const badDateLog = await request(activeUrl, '/logs', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token1}` },
+    body: JSON.stringify({ habitId, logDate: '2026-02-31', isCompleted: true }),
+  });
+  assert(badDateLog.status === 400, 'Rechaza fecha calendario inexistente como 2026-02-31 (400 Bad Request)');
+
+  const badEnergyLog = await request(activeUrl, '/logs', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token1}` },
+    body: JSON.stringify({ habitId, logDate: todayStr, energyLevel: 9 }),
+  });
+  assert(badEnergyLog.status === 400, 'Rechaza nivel de energía fuera de rango 1-5 (400 Bad Request)');
+
+  const badMoodLog = await request(activeUrl, '/logs', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token1}` },
+    body: JSON.stringify({ habitId, logDate: todayStr, moodTag: 'euforico_invalido' }),
+  });
+  assert(badMoodLog.status === 400, 'Rechaza etiqueta de ánimo no permitida (400 Bad Request)');
 
   const logCheckin = await request(activeUrl, '/logs', {
     method: 'POST',
@@ -289,12 +345,63 @@ async function runIntegrationSuite() {
   });
   assert(user2Tamper.status === 404, 'Usuario 2 no puede modificar hábitos del Usuario 1 (404 Not Found)');
 
-  // Limpieza
+  // --- 7. ACTUALIZACIÓN DE PERFIL EN MYSQL ---
+  console.log('\n--- 7. Pruebas de Persistencia de Perfil en MySQL ---');
+  const badProfile = await request(activeUrl, '/auth/me', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token1}` },
+    body: JSON.stringify({ fullName: '   ' }),
+  });
+  assert(badProfile.status === 400, 'Rechaza actualización de perfil con nombre vacío (400 Bad Request)');
+
+  const updateProfile = await request(activeUrl, '/auth/me', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token1}` },
+    body: JSON.stringify({
+      fullName: 'Diana Sprint 4 Actualizada',
+      timezone: 'America/Bogota',
+      themePreference: 'DARK',
+    }),
+  });
+  assert(updateProfile.status === 200, 'Actualización de perfil PUT /auth/me retorna 200 OK');
+  assert(
+    updateProfile.data?.user?.fullName === 'Diana Sprint 4 Actualizada' &&
+      updateProfile.data?.user?.themePreference === 'DARK',
+    'El perfil actualizado se persistió correctamente en MySQL'
+  );
+
+  // Limpieza en API y limpieza de usuarios temporales de prueba en MySQL
   const deleteHabit = await request(activeUrl, `/habits/${habitId}`, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${token1}` },
   });
   assert(deleteHabit.status === 200, 'Eliminación lógica de hábito retorna 200 OK');
+
+  try {
+    const mysql = await import('mysql2/promise');
+    const conn = await mysql.createConnection({
+      host: process.env.DB_HOST || '127.0.0.1',
+      port: Number(process.env.DB_PORT) || 3306,
+      user: process.env.DB_USER || 'habitos_user',
+      password: process.env.DB_PASS || 'Habitos_Sec2026!Pass',
+      database: process.env.DB_NAME || 'aplicacion_habitos_saludables',
+    });
+    const [uRows] = await conn.execute('SELECT id FROM users WHERE email IN (?, ?)', [
+      testUser1.email,
+      testUser2.email,
+    ]);
+    const ids = uRows.map((r) => r.id);
+    if (ids.length > 0) {
+      const ph = ids.map(() => '?').join(',');
+      await conn.execute(`DELETE FROM habit_logs WHERE user_id IN (${ph})`, ids);
+      await conn.execute(`DELETE FROM habits WHERE user_id IN (${ph})`, ids);
+      await conn.execute(`DELETE FROM categories WHERE user_id IN (${ph})`, ids);
+      await conn.execute(`DELETE FROM users WHERE id IN (${ph})`, ids);
+    }
+    await conn.end();
+  } catch (cleanupErr) {
+    console.warn('Aviso al limpiar usuarios de prueba:', cleanupErr?.message || cleanupErr);
+  }
 
   console.log('\n🎉 ¡TODAS LAS PRUEBAS DE INTEGRACIÓN FRONTEND-API PASARON SATISFACTORIAMENTE!');
   if (serverProcess) {
