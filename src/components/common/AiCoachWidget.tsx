@@ -95,10 +95,14 @@ export const AiCoachWidget: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    if (isOpen) {
-      void refreshStatus();
-      window.setTimeout(() => inputRef.current?.focus(), 80);
-    }
+    if (!isOpen) return;
+    void refreshStatus();
+    window.setTimeout(() => inputRef.current?.focus(), 80);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen]);
 
   useEffect(() => {

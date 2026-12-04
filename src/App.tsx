@@ -794,8 +794,8 @@ export default function App() {
     handleSetTheme(theme === 'DARK' ? 'LIGHT' : 'DARK');
   };
 
-  // Update user profile
-  const handleUpdateUser = (updatedUser: Partial<User>) => {
+  // Update user profile (syncs with MySQL when authenticated)
+  const handleUpdateUser = async (updatedUser: Partial<User>) => {
     if (!user) return;
     if (updatedUser.themePreference) {
       setTheme(updatedUser.themePreference);
@@ -809,6 +809,27 @@ export default function App() {
     setUser(merged);
     StorageService.setUser(merged);
     refreshData(merged);
+
+    if (apiService.getToken()) {
+      try {
+        const res = await apiService.updateMe({
+          fullName: merged.fullName,
+          timezone: merged.timezone,
+          themePreference: merged.themePreference,
+        });
+        const synced = { ...merged, ...res.user };
+        setUser(synced);
+        StorageService.setUser(synced);
+      } catch (err: any) {
+        addToast({
+          type: 'error',
+          title: 'Error al guardar en servidor',
+          description: err?.message || 'No se pudo sincronizar el perfil con MySQL.',
+        });
+        return;
+      }
+    }
+
     addToast({
       type: 'success',
       title: 'Perfil actualizado',

@@ -128,7 +128,9 @@ INSERT INTO categories (id, user_id, name, icon_name, color_hex) VALUES
 (2, NULL, 'Nutrición', 'Apple', '#F59E0B'),
 (3, NULL, 'Bienestar Mental', 'Brain', '#8B5CF6'),
 (4, NULL, 'Productividad y Estudio', 'Zap', '#3B82F6'),
-(5, NULL, 'Sueño y Descanso', 'Moon', '#6366F1')
+(5, NULL, 'Sueño y Descanso', 'Moon', '#6366F1'),
+(6, NULL, 'Aprendizaje', 'BookOpen', '#EC4899'),
+(7, NULL, 'Hidratación', 'Droplets', '#0EA5E9')
 ON DUPLICATE KEY UPDATE 
     name = VALUES(name),
     icon_name = VALUES(icon_name),

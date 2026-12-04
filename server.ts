@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
+import http from 'node:http';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -8,6 +9,7 @@ import categoriesRoutes from './server/routes/categories';
 import habitsRoutes from './server/routes/habits';
 import logsRoutes from './server/routes/logs';
 import adminRoutes from './server/routes/admin';
+import { initDatabase } from './server/db/index';
 import {
   generateCoachChatReply,
   generateEncouragement,
@@ -26,6 +28,8 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
+  await initDatabase();
+
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
@@ -169,10 +173,20 @@ async function startServer() {
     }
   });
 
+  // Evitar 404 en consola cuando el navegador solicita /favicon.ico
+  app.get('/favicon.ico', (_req: Request, res: Response) => {
+    res.status(204).end();
+  });
+
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -184,7 +198,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Impulso Diario server listening on http://0.0.0.0:${PORT}`);
   });
 }
