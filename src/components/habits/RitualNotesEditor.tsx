@@ -306,7 +306,7 @@ export const RitualNotesEditor: React.FC<EditorProps> = ({
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden focus-within:ring-2 focus-within:ring-emerald-500 transition-colors shadow-xs">
       {/* Toolbar Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90">
         <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
@@ -383,7 +383,7 @@ export const RitualNotesEditor: React.FC<EditorProps> = ({
         </div>
 
         {/* Edit / Preview Segmented Control */}
-        <div role="tablist" aria-label="Modo de notas" className="flex items-center gap-1 p-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-750 shrink-0">
+        <div role="tablist" aria-label="Modo de notas" className="flex items-center gap-1 p-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shrink-0">
           <button
             type="button"
             role="tab"
@@ -444,7 +444,7 @@ export const RitualNotesEditor: React.FC<EditorProps> = ({
       )}
 
       {/* Footer Meta */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-850 text-xs text-slate-600 dark:text-slate-400 font-medium">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 text-xs text-slate-600 dark:text-slate-400 font-medium">
         <span>Soporta Markdown: **negrita**, *cursiva*, - listas, - [ ] pasos, &gt; cita</span>
         <span className="tabular-nums shrink-0 font-semibold text-slate-700 dark:text-slate-300">
           {value.length}/{maxLength}

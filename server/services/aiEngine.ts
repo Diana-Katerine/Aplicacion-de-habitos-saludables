@@ -709,10 +709,23 @@ function buildFallbackHabitSuggestions(
   seed: number
 ) {
   const noteLower = interestNote.toLowerCase();
+  const catNamesLower = effectiveCategories.map((c) => c.name.toLowerCase());
   const orderedBank = [...CURATED_SUGGESTIONS_BANK].sort((a, b) => {
+    const aCatMatch = catNamesLower.some((cn) =>
+      a.keywords.some((k) => cn.includes(k) || k.includes(cn.slice(0, 4)))
+    )
+      ? 1
+      : 0;
+    const bCatMatch = catNamesLower.some((cn) =>
+      b.keywords.some((k) => cn.includes(k) || k.includes(cn.slice(0, 4)))
+    )
+      ? 1
+      : 0;
     const aNoteMatch = noteLower && a.keywords.some((k) => noteLower.includes(k)) ? 1 : 0;
     const bNoteMatch = noteLower && b.keywords.some((k) => noteLower.includes(k)) ? 1 : 0;
-    if (aNoteMatch !== bNoteMatch) return bNoteMatch - aNoteMatch;
+    const aScore = aCatMatch * 2 + aNoteMatch;
+    const bScore = bCatMatch * 2 + bNoteMatch;
+    if (aScore !== bScore) return bScore - aScore;
     return ((a.title.length + seed) % 7) - ((b.title.length + seed) % 7);
   });
 

@@ -998,8 +998,7 @@ export class StorageService {
 
   static initializeSeedData(userId: string, force = false, timezone?: string): void {
     const hasUserHabits = this.getHabits(userId).length > 0;
-    const existingHabits = localStorage.getItem(STORAGE_KEYS.HABITS);
-    if (force || (!existingHabits && !hasUserHabits)) {
+    if (force || (userId === DEMO_USER_ID && !hasUserHabits)) {
       this.seedUserRichDataset(userId, timezone);
       if (userId === DEMO_USER_ID) {
         localStorage.setItem(STORAGE_KEYS.DEMO_SEED_VERSION, DEMO_SEED_VERSION);
@@ -1828,16 +1827,17 @@ export class StorageService {
   }
 
   static getJoinedChallengeIds(userId: string): string[] {
+    const fallback = userId === DEMO_USER_ID ? ['ch-comm-1', 'ch-comm-2'] : [];
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.JOINED_CHALLENGES);
       if (raw) {
         const parsed: Record<string, string[]> = JSON.parse(raw);
-        return parsed[userId] || ['ch-comm-1', 'ch-comm-2'];
+        return parsed[userId] || fallback;
       }
     } catch (e) {
       console.error(e);
     }
-    return ['ch-comm-1', 'ch-comm-2'];
+    return fallback;
   }
 
   static toggleJoinChallenge(userId: string, challengeId: string): string[] {
@@ -1849,7 +1849,8 @@ export class StorageService {
       allMap = {};
     }
 
-    const current = allMap[userId] || ['ch-comm-1', 'ch-comm-2'];
+    const fallback = userId === DEMO_USER_ID ? ['ch-comm-1', 'ch-comm-2'] : [];
+    const current = allMap[userId] || fallback;
     const exists = current.includes(challengeId);
     const updated = exists
       ? current.filter((id) => id !== challengeId)

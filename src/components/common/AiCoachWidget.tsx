@@ -33,6 +33,7 @@ interface Props {
   categories: Category[];
   isOpenExternal?: boolean;
   onToggleOpen?: (open: boolean) => void;
+  onBeforeSend?: () => boolean;
   onAddSuggestedHabit: (suggestion: AiHabitSuggestion) => void;
 }
 
@@ -50,6 +51,7 @@ export const AiCoachWidget: React.FC<Props> = ({
   categories,
   isOpenExternal,
   onToggleOpen,
+  onBeforeSend,
   onAddSuggestedHabit,
 }) => {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -112,6 +114,7 @@ export const AiCoachWidget: React.FC<Props> = ({
   const handleSend = async (rawText?: string) => {
     const text = (rawText !== undefined ? rawText : inputValue).trim();
     if (!text || isSending) return;
+    if (onBeforeSend && !onBeforeSend()) return;
 
     const userMsg: AiCoachChatMessage = {
       id: `u-${Date.now()}`,

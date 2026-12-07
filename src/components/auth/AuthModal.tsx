@@ -9,6 +9,8 @@ import { apiService } from '../../services/apiService';
 interface Props {
   isOpen: boolean;
   initialMode?: 'login' | 'register' | 'forgot';
+  demoLimitReached?: boolean;
+  onTryDemo?: () => void;
   onClose: () => void;
   onSuccess: (user: User) => void;
 }
@@ -16,6 +18,8 @@ interface Props {
 export const AuthModal: React.FC<Props> = ({
   isOpen,
   initialMode = 'login',
+  demoLimitReached = false,
+  onTryDemo,
   onClose,
   onSuccess,
 }) => {
@@ -24,7 +28,6 @@ export const AuthModal: React.FC<Props> = ({
   const [hasManualNameEdit, setHasManualNameEdit] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [selectedStarterHabit, setSelectedStarterHabit] = useState('tpl-1');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -68,41 +71,6 @@ export const AuthModal: React.FC<Props> = ({
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
-
-  const handleDemoLogin = async () => {
-    setIsSubmitting(true);
-    setError(null);
-    const demoEmail = 'alex.vance@impulsodiario.com';
-    const demoPassword = 'DemoPassword123!';
-    try {
-      let result;
-      try {
-        result = await apiService.login({ email: demoEmail, password: demoPassword });
-      } catch {
-        // Si el usuario demo no existe aún en el backend, lo registramos
-        result = await apiService.register({
-          email: demoEmail,
-          password: demoPassword,
-          fullName: 'Alex Vance',
-          timezone: detectBrowserTimezone(),
-          themePreference: 'LIGHT',
-        });
-      }
-      StorageService.setUser(result.user);
-      if (StorageService.getHabits(result.user.id).length === 0) {
-        StorageService.seedUserRichDataset(result.user.id, result.user.timezone);
-      }
-      onSuccess(result.user);
-      onClose();
-    } catch {
-      // Si la API no está disponible o falla, fallback seguro a datos locales demo
-      const user = StorageService.getOrCreateDemoUser();
-      onSuccess(user);
-      onClose();
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
 
   const handleRequestResetCode = (e: React.FormEvent) => {
     e.preventDefault();
@@ -235,24 +203,6 @@ export const AuthModal: React.FC<Props> = ({
 
       StorageService.saveAccountProfile(trimmedEmail, resolvedName, timezone, result.user.id);
       StorageService.setUser(result.user);
-      StorageService.initializeSeedData(result.user.id, false);
-
-      if (selectedStarterHabit) {
-        try {
-          const template = StorageService.getTemplates().find((t) => t.id === selectedStarterHabit);
-          if (template) {
-            await apiService.createHabit({
-              title: template.title,
-              categoryId: template.categoryId,
-              targetValue: template.targetValue,
-              unitLabel: template.unitLabel,
-              scheduledDays: template.scheduledDays,
-            });
-          }
-        } catch (createErr) {
-          console.warn('No se pudo registrar hábito inicial en la API:', createErr);
-        }
-      }
 
       onSuccess(result.user);
       onClose();
@@ -304,6 +254,52 @@ export const AuthModal: React.FC<Props> = ({
               : 'Ingresa tu correo para restablecer tu acceso.'}
           </p>
         </div>
+
+        {mode !== 'forgot' && (
+          <div
+            role="tablist"
+            aria-label="Modo de acceso"
+            className="mt-4 grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#f3f4f6] dark:bg-[#1b222b] border border-[#ececec] dark:border-[#252e3a]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'login'}
+              onClick={() => {
+                setError(null);
+                setSuccessNotice(null);
+                setMode('login');
+              }}
+              className={`py-2 px-3 rounded-xl text-center transition-all cursor-pointer ${
+                mode === 'login'
+                  ? 'bg-white dark:bg-[#141920] text-[#059669] dark:text-[#34d399] shadow-xs border border-[#059669]/25 dark:border-[#34d399]/30'
+                  : 'text-[#5c616d] dark:text-[#9aa4b2] hover:text-[#17191c] dark:hover:text-white'
+              }`}
+            >
+              <span className="block text-[13px] font-semibold leading-tight">Iniciar sesión</span>
+              <span className="block text-[11px] opacity-80 mt-0.5">Si ya tienes cuenta</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'register'}
+              onClick={() => {
+                setError(null);
+                setSuccessNotice(null);
+                setMode('register');
+              }}
+              className={`py-2 px-3 rounded-xl text-center transition-all cursor-pointer ${
+                mode === 'register'
+                  ? 'bg-white dark:bg-[#141920] text-[#059669] dark:text-[#34d399] shadow-xs border border-[#059669]/25 dark:border-[#34d399]/30'
+                  : 'text-[#5c616d] dark:text-[#9aa4b2] hover:text-[#17191c] dark:hover:text-white'
+              }`}
+            >
+              <span className="block text-[13px] font-semibold leading-tight">Registrarme</span>
+              <span className="block text-[11px] opacity-80 mt-0.5">Si no tienes cuenta</span>
+            </button>
+          </div>
+        )}
 
         {/* HU #1 Confirmation notice / HU #7 recovery feedback */}
         {successNotice && (
@@ -474,45 +470,9 @@ export const AuthModal: React.FC<Props> = ({
             </div>
 
             {mode === 'register' && (
-              <div className="pt-1">
-                <label className="block text-[13px] text-[#777b86] dark:text-[#9aa4b2] mb-2">
-                  Primer hábito sugerido para hoy
-                </label>
-                <div className="space-y-2">
-                  {[
-                    { id: 'tpl-1', title: 'Tomar 8 vasos de agua', meta: '8 vasos' },
-                    { id: 'tpl-2', title: 'Caminar 20 minutos', meta: '20 min' },
-                    { id: 'tpl-3', title: 'Meditación matutina', meta: '10 min' },
-                  ].map((item) => {
-                    const selected = selectedStarterHabit === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setSelectedStarterHabit(item.id)}
-                        className={`w-full flex items-center justify-between gap-2 px-3.5 sm:px-4 py-2.5 rounded-[16px] text-[13px] sm:text-[14px] text-left cursor-pointer transition-colors border ${
-                          selected
-                            ? 'bg-[#ECFDF5] dark:bg-[#059669]/18 border-[#059669] dark:border-[#34d399] text-[#17191c] dark:text-[#f1f5f9] font-medium'
-                            : 'bg-[#f2f2f3] dark:bg-[#1b222b] border-transparent dark:border-[#252e3a] hover:bg-[#e8e8ea] dark:hover:bg-[#252e3a] text-[#17191c] dark:text-[#f1f5f9]'
-                        }`}
-                      >
-                        <span className="min-w-0 break-words">{item.title}</span>
-                        <span
-                          className={`text-[12px] tabular-nums shrink-0 ${
-                            selected ? 'text-[#047857] dark:text-[#34d399]' : 'text-[#777b86] dark:text-[#9aa4b2]'
-                          }`}
-                        >
-                          {item.meta}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="mt-3 p-3 rounded-[14px] bg-[#F8FAFC] dark:bg-[#1E293B]/40 border border-[#E2E8F0] dark:border-[#334155] text-[12px] text-[#64748B] dark:text-[#94A3B8] flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" />
-                  <span>Te enviaremos un correo de confirmación y bienvenida al registrarte.</span>
-                </div>
+              <div className="p-3 rounded-[14px] bg-[#F8FAFC] dark:bg-[#1E293B]/40 border border-[#E2E8F0] dark:border-[#334155] text-[12px] text-[#64748B] dark:text-[#94A3B8] flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" />
+                <span>Te enviaremos un correo de confirmación y bienvenida al registrarte.</span>
               </div>
             )}
 
@@ -533,18 +493,29 @@ export const AuthModal: React.FC<Props> = ({
           </form>
         )}
 
-        {mode !== 'forgot' && (
+        {mode !== 'forgot' && onTryDemo && (
           <div className="mt-4 pt-4 border-t border-[#ececec] dark:border-[#252e3a] space-y-1.5">
-            <button
-              type="button"
-              onClick={handleDemoLogin}
-              className="w-full py-2.5 rounded-full bg-transparent hover:bg-emerald-50 dark:hover:bg-slate-800 border border-emerald-300 dark:border-emerald-750 hover:border-emerald-500 text-[14px] font-medium text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer"
-            >
-              Acceder con cuenta demo (Alex)
-            </button>
-            <p className="text-center text-[12px] text-[#777b86] dark:text-[#9aa4b2]">
-              Explora la rutina real de Alex Vance: 95 días de historial, rachas activas, diario e insignias.
-            </p>
+            {demoLimitReached ? (
+              <p className="text-center text-[12px] font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2">
+                Ya usaste tus 2 acciones de vista previa en la cuenta demo. Inicia sesión o regístrate para continuar.
+              </p>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onTryDemo();
+                  }}
+                  className="w-full py-2.5 rounded-full bg-transparent hover:bg-emerald-50 dark:hover:bg-slate-800 border border-emerald-300 dark:border-emerald-750 hover:border-emerald-500 text-[14px] font-medium text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer"
+                >
+                  Ver cuenta demo de Alex (2 acciones gratis)
+                </button>
+                <p className="text-center text-[12px] text-[#777b86] dark:text-[#9aa4b2]">
+                  Explora cómo luce la app con 95 días de rutinas. Después de 2 acciones deberás iniciar sesión.
+                </p>
+              </>
+            )}
           </div>
         )}
 
