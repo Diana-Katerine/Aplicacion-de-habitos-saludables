@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BellRing, Clock, Check, Flame, ChevronDown, ChevronUp } from 'lucide-react';
+import { BellRing, Clock, Check, Flame, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { HabitWithTodayLog, User } from '../../types';
 import {
   AdaptiveReminderSuggestion,
@@ -23,6 +23,8 @@ export const AdaptiveReminderPanel: React.FC<Props> = ({
   onTriggerPushAlert,
 }) => {
   const [isExpanded, setIsExpanded] = useState(true);
+  const [editingHabitId, setEditingHabitId] = useState<string | null>(null);
+  const [customTime, setCustomTime] = useState('19:00');
 
   const { timeInfo, suggestions } = useMemo(
     () =>
@@ -130,15 +132,65 @@ export const AdaptiveReminderPanel: React.FC<Props> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 w-full md:w-auto md:self-center">
-                  {!alreadyAtSuggested && (
-                    <button
-                      type="button"
-                      onClick={() => onApplyReminderTime(habit.id, suggestedTime)}
-                      className="px-3.5 py-1.5 rounded-full bg-white dark:bg-[#141920] hover:bg-[#FEF3C7]/60 dark:hover:bg-[#D97706]/20 border border-[#ececec] dark:border-[#252e3a] text-[12px] text-[#17191c] dark:text-[#f1f5f9] inline-flex items-center gap-1.5 transition-colors tabular-nums whitespace-nowrap shrink-0 cursor-pointer"
+                  {editingHabitId === habit.id ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (/^([01]\d|2[0-3]):[0-5]\d$/.test(customTime)) {
+                          onApplyReminderTime(habit.id, customTime);
+                          setEditingHabitId(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5"
                     >
-                      <Clock className="w-3.5 h-3.5 text-[#D97706] dark:text-[#fbbf24] shrink-0" />
-                      <span>Ajustar a {suggestedTime}</span>
-                    </button>
+                      <input
+                        type="time"
+                        required
+                        value={customTime}
+                        onChange={(e) => setCustomTime(e.target.value)}
+                        aria-label={`Hora de recordatorio para ${habit.title}`}
+                        className="px-2.5 py-1 rounded-full bg-white dark:bg-[#141920] border border-[#059669]/50 dark:border-[#34d399]/50 text-[12px] text-[#17191c] dark:text-[#f1f5f9] tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                      <button
+                        type="submit"
+                        className="px-3 py-1.5 rounded-full bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-medium cursor-pointer transition-colors"
+                      >
+                        Guardar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingHabitId(null)}
+                        aria-label="Cancelar cambio de hora"
+                        className="w-7 h-7 rounded-full bg-white dark:bg-[#141920] border border-[#ececec] dark:border-[#252e3a] text-[#777b86] dark:text-[#9aa4b2] hover:text-[#17191c] dark:hover:text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      {!alreadyAtSuggested && (
+                        <button
+                          type="button"
+                          onClick={() => onApplyReminderTime(habit.id, suggestedTime)}
+                          className="px-3.5 py-1.5 rounded-full bg-white dark:bg-[#141920] hover:bg-[#FEF3C7]/60 dark:hover:bg-[#D97706]/20 border border-[#ececec] dark:border-[#252e3a] text-[12px] text-[#17191c] dark:text-[#f1f5f9] inline-flex items-center gap-1.5 transition-colors tabular-nums whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Clock className="w-3.5 h-3.5 text-[#D97706] dark:text-[#fbbf24] shrink-0" />
+                          <span>Ajustar a {suggestedTime}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomTime(currentReminderTime || suggestedTime || '19:00');
+                          setEditingHabitId(habit.id);
+                        }}
+                        className="px-3 py-1.5 rounded-full bg-white dark:bg-[#141920] hover:bg-[#f2f2f3] dark:hover:bg-[#1b222b] border border-[#ececec] dark:border-[#252e3a] text-[12px] text-[#5c616d] dark:text-[#cbd5e1] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Clock className="w-3.5 h-3.5 text-[#059669] dark:text-[#34d399] shrink-0" />
+                        <span>Elegir hora</span>
+                      </button>
+                    </>
                   )}
 
                   <button

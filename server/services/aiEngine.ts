@@ -439,7 +439,7 @@ function buildFallbackEncouragement(body: EncouragementRequestBody) {
   // Caso 3: Hábito recién completado
   if (trigger === 'habit_completed' && body.habitTitle) {
     return {
-      headline: `¡Bien hecho con ${body.habitTitle.slice(0, 22)}!`,
+      headline: `¡Bien hecho con "${body.habitTitle.trim()}"!`,
       message: `Excelente avance, ${userName}. Ya llevas ${completedToday} de ${totalToday || 1} hábitos hoy${body.habitStreak && body.habitStreak > 1 ? ` (${body.habitStreak} días seguidos)` : ''}.`,
       microAction: body.pendingHabitTitle
         ? `Cuando estés listo, da el siguiente paso con "${body.pendingHabitTitle}".`
@@ -458,7 +458,7 @@ function buildFallbackEncouragement(body: EncouragementRequestBody) {
       message:
         completedToday > 0
           ? `Ya completaste ${completedToday} de ${totalToday} metas hoy (${weeklyRate}% semanal). Un hábito a la vez es suficiente para ganar el día.`
-          : `Un nuevo bloque para avanzar con calma${body.dailyFocus ? ` en "${body.dailyFocus.slice(0, 42)}"` : ''}. La constancia nace de empezar en pequeño.`,
+          : `Un nuevo bloque para avanzar con calma${body.dailyFocus ? ` en "${body.dailyFocus.trim()}"` : ''}. La constancia nace de empezar en pequeño.`,
       microAction: body.pendingHabitTitle
         ? `Dedica solo 5 minutos ahora a "${body.pendingHabitTitle}".`
         : 'Elige tu hábito más corto y márcalo para activar el impulso.',
