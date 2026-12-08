@@ -199,7 +199,7 @@ export const AiHabitSuggestionsPanel: React.FC<Props> = ({
         </header>
 
         {/* ZONA 2: ENTRADA / PREGUNTA DE INTERACCIÓN */}
-        <div className="space-y-4 rounded-lg bg-slate-50 dark:bg-slate-850 p-4 sm:p-5 border border-slate-200 dark:border-slate-800">
+        <div className="space-y-4 rounded-lg bg-slate-50 dark:bg-slate-900/90 p-4 sm:p-5 border border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2 overflow-x-auto max-w-full pb-1">
             <button
               type="button"
@@ -207,7 +207,7 @@ export const AiHabitSuggestionsPanel: React.FC<Props> = ({
               className={`min-h-[44px] px-4 py-2 rounded-lg text-sm whitespace-nowrap transition-all border cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${
                 selectedCatFilter === 'all'
                   ? 'bg-emerald-600 text-white border-emerald-600 font-semibold shadow-xs'
-                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-750'
+                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
               }`}
             >
               Todas las materias ({categories.length})
@@ -223,7 +223,7 @@ export const AiHabitSuggestionsPanel: React.FC<Props> = ({
                   className={`min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm whitespace-nowrap transition-all border cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${
                     isSelected
                       ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800 font-bold'
-                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-750'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                   }`}
                 >
                   <span
@@ -283,7 +283,7 @@ export const AiHabitSuggestionsPanel: React.FC<Props> = ({
                   className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${
                     active
                       ? 'bg-emerald-600 text-white border-emerald-600 font-bold shadow-xs'
-                      : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-750'
+                      : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
                   }`}
                 >
                   {prompt}

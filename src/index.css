@@ -376,7 +376,7 @@
 }
 
 .dark .bioluminescent-card[data-completed='true'] {
-  background-color: #064E3B/25;
+  background-color: #0D2420;
   border-color: rgba(52, 211, 153, 0.6);
   background-image:
     radial-gradient(

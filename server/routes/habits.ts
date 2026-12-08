@@ -1,15 +1,17 @@
 import { Router, type Response } from 'express';
 import crypto from 'node:crypto';
-import { db } from '../db/index';
+import { dbExecute, dbQuery, dbQueryOne } from '../db/index';
 import { authenticate, type AuthenticatedRequest } from '../middleware/auth';
 
 const router = Router();
 
-// Formateador para mapear filas SQL al formato de Habit esperado
+// Formateador para mapear filas MySQL al formato de Habit esperado
 function formatHabitRow(row: any) {
   let scheduledDays: number[] = [1, 2, 3, 4, 5, 6, 7];
   try {
-    if (typeof row.scheduled_days === 'string') {
+    if (Array.isArray(row.scheduled_days)) {
+      scheduledDays = row.scheduled_days.map(Number);
+    } else if (typeof row.scheduled_days === 'string') {
       scheduledDays = JSON.parse(row.scheduled_days);
     }
   } catch {
@@ -19,7 +21,7 @@ function formatHabitRow(row: any) {
   return {
     id: row.id,
     userId: row.user_id,
-    categoryId: row.category_id,
+    categoryId: Number(row.category_id),
     categoryName: row.category_name || null,
     categoryIcon: row.category_icon || null,
     categoryColor: row.category_color || null,
@@ -39,7 +41,7 @@ function formatHabitRow(row: any) {
 }
 
 // 1. Listar todos los hábitos del usuario autenticado
-router.get('/', authenticate, (req: AuthenticatedRequest, res: Response): void => {
+router.get('/', authenticate, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const userId = req.user!.sub;
     const { activeOnly } = req.query;
@@ -57,28 +59,27 @@ router.get('/', authenticate, (req: AuthenticatedRequest, res: Response): void =
 
     sql += ' ORDER BY h.sort_order ASC, h.created_at DESC';
 
-    const rows = db.prepare(sql).all(userId);
-    const habits = rows.map(formatHabitRow);
-
-    res.json({ habits });
+    const rows = await dbQuery(sql, [userId]);
+    res.json({ habits: rows.map(formatHabitRow) });
   } catch (err) {
-    console.error('Error al obtener hábitos:', err);
+    console.error('Error al obtener hábitos (MySQL):', err);
     res.status(500).json({ error: 'Error interno al consultar los hábitos.' });
   }
 });
 
 // 2. Obtener un hábito específico por ID (respetando pertenencia)
-router.get('/:id', authenticate, (req: AuthenticatedRequest, res: Response): void => {
+router.get('/:id', authenticate, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const userId = req.user!.sub;
     const { id } = req.params;
 
-    const row = db.prepare(`
-      SELECT h.*, c.name as category_name, c.icon_name as category_icon, c.color_hex as category_color
-      FROM habits h
-      LEFT JOIN categories c ON h.category_id = c.id
-      WHERE h.id = ? AND h.user_id = ? AND h.deleted_at IS NULL
-    `).get(id, userId);
+    const row = await dbQueryOne(
+      `SELECT h.*, c.name as category_name, c.icon_name as category_icon, c.color_hex as category_color
+       FROM habits h
+       LEFT JOIN categories c ON h.category_id = c.id
+       WHERE h.id = ? AND h.user_id = ? AND h.deleted_at IS NULL`,
+      [id, userId]
+    );
 
     if (!row) {
       res.status(404).json({ error: 'Hábito no encontrado o no autorizado.' });
@@ -87,13 +88,22 @@ router.get('/:id', authenticate, (req: AuthenticatedRequest, res: Response): voi
 
     res.json({ habit: formatHabitRow(row) });
   } catch (err) {
-    console.error('Error al consultar hábito por id:', err);
+    console.error('Error al consultar hábito por id (MySQL):', err);
     res.status(500).json({ error: 'Error interno al consultar el hábito.' });
   }
 });
 
+const TIME_HHMM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function parseValidScheduledDays(raw: unknown): number[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const nums = raw.map((d) => Number(d));
+  if (nums.some((d) => !Number.isInteger(d) || d < 1 || d > 7)) return null;
+  return Array.from(new Set(nums)).sort((a, b) => a - b);
+}
+
 // 3. Crear un nuevo hábito
-router.post('/', authenticate, (req: AuthenticatedRequest, res: Response): void => {
+router.post('/', authenticate, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const userId = req.user!.sub;
     const {
@@ -111,15 +121,48 @@ router.post('/', authenticate, (req: AuthenticatedRequest, res: Response): void 
       return;
     }
 
+    const cleanTitle = title.trim();
+    if (cleanTitle.length > 200) {
+      res.status(400).json({ error: 'El título del hábito no puede superar los 200 caracteres.' });
+      return;
+    }
+
     if (!categoryId || isNaN(Number(categoryId))) {
       res.status(400).json({ error: 'Debes asociar una categoría válida al hábito.' });
       return;
     }
 
-    // Verificar que la categoría exista y sea accesible
-    const categoryExists = db.prepare(`
-      SELECT id FROM categories WHERE id = ? AND (user_id IS NULL OR user_id = ?)
-    `).get(Number(categoryId), userId);
+    const numericTarget = Number(targetValue);
+    if (!Number.isFinite(numericTarget) || numericTarget <= 0 || numericTarget > 100000) {
+      res.status(400).json({ error: 'La meta diaria debe ser un número mayor a 0.' });
+      return;
+    }
+
+    if (typeof unitLabel !== 'string' || unitLabel.trim().length === 0 || unitLabel.trim().length > 50) {
+      res.status(400).json({ error: 'La unidad de medida es obligatoria (máximo 50 caracteres).' });
+      return;
+    }
+
+    const validDays = parseValidScheduledDays(scheduledDays);
+    if (!validDays) {
+      res.status(400).json({ error: 'Debes indicar al menos un día válido entre 1 (Lunes) y 7 (Domingo).' });
+      return;
+    }
+
+    let cleanReminder: string | null = null;
+    if (reminderTime !== undefined && reminderTime !== null && String(reminderTime).trim() !== '') {
+      const trimmedTime = String(reminderTime).trim();
+      if (!TIME_HHMM_REGEX.test(trimmedTime)) {
+        res.status(400).json({ error: 'La hora de recordatorio debe tener formato HH:MM (00:00 a 23:59).' });
+        return;
+      }
+      cleanReminder = trimmedTime;
+    }
+
+    const categoryExists = await dbQueryOne(
+      `SELECT id FROM categories WHERE id = ? AND (user_id IS NULL OR user_id = ?)`,
+      [Number(categoryId), userId]
+    );
 
     if (!categoryExists) {
       res.status(400).json({ error: 'La categoría indicada no existe o no tienes acceso a ella.' });
@@ -127,51 +170,57 @@ router.post('/', authenticate, (req: AuthenticatedRequest, res: Response): void 
     }
 
     const habitId = crypto.randomUUID();
-    const cleanTitle = title.trim();
-    const cleanTarget = Number(targetValue) > 0 ? Number(targetValue) : 1;
-    const cleanUnit = typeof unitLabel === 'string' && unitLabel.trim() ? unitLabel.trim() : 'veces';
-    const cleanDays = Array.isArray(scheduledDays) && scheduledDays.length > 0
-      ? JSON.stringify(scheduledDays)
-      : '[1,2,3,4,5,6,7]';
-    const cleanReminder = typeof reminderTime === 'string' && reminderTime.trim() ? reminderTime.trim() : null;
+    const cleanTarget = numericTarget;
+    const cleanUnit = unitLabel.trim();
+    const cleanDays = JSON.stringify(validDays);
     const cleanNotes = typeof notes === 'string' ? notes.trim() : null;
 
-    const stmt = db.prepare(`
-      INSERT INTO habits (
+    await dbExecute(
+      `INSERT INTO habits (
         id, user_id, category_id, title, target_value, unit_label,
         scheduled_days, is_active, reminder_time, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-    `);
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      [
+        habitId,
+        userId,
+        Number(categoryId),
+        cleanTitle,
+        cleanTarget,
+        cleanUnit,
+        cleanDays,
+        cleanReminder,
+        cleanNotes,
+      ]
+    );
 
-    stmt.run(habitId, userId, Number(categoryId), cleanTitle, cleanTarget, cleanUnit, cleanDays, cleanReminder, cleanNotes);
-
-    const created = db.prepare(`
-      SELECT h.*, c.name as category_name, c.icon_name as category_icon, c.color_hex as category_color
-      FROM habits h
-      LEFT JOIN categories c ON h.category_id = c.id
-      WHERE h.id = ?
-    `).get(habitId);
+    const created = await dbQueryOne(
+      `SELECT h.*, c.name as category_name, c.icon_name as category_icon, c.color_hex as category_color
+       FROM habits h
+       LEFT JOIN categories c ON h.category_id = c.id
+       WHERE h.id = ?`,
+      [habitId]
+    );
 
     res.status(201).json({
       message: 'Hábito creado correctamente.',
       habit: formatHabitRow(created),
     });
   } catch (err) {
-    console.error('Error al crear hábito:', err);
+    console.error('Error al crear hábito (MySQL):', err);
     res.status(500).json({ error: 'Error interno del servidor al crear el hábito.' });
   }
 });
 
 // 4. Actualizar un hábito existente
-router.put('/:id', authenticate, (req: AuthenticatedRequest, res: Response): void => {
+router.put('/:id', authenticate, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const userId = req.user!.sub;
     const { id } = req.params;
 
-    // Verificar pertenencia
-    const current = db.prepare(`
-      SELECT * FROM habits WHERE id = ? AND user_id = ? AND deleted_at IS NULL
-    `).get(id, userId) as any;
+    const current = await dbQueryOne(
+      `SELECT * FROM habits WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+      [id, userId]
+    );
 
     if (!current) {
       res.status(404).json({ error: 'Hábito no encontrado o no tienes permiso para modificarlo.' });
@@ -190,12 +239,24 @@ router.put('/:id', authenticate, (req: AuthenticatedRequest, res: Response): voi
       sortOrder,
     } = req.body || {};
 
-    const updatedTitle = typeof title === 'string' && title.trim() ? title.trim() : current.title;
+    if (title !== undefined) {
+      if (typeof title !== 'string' || title.trim().length === 0 || title.trim().length > 200) {
+        res.status(400).json({ error: 'El título del hábito debe tener entre 1 y 200 caracteres.' });
+        return;
+      }
+    }
+    const updatedTitle = typeof title === 'string' ? title.trim() : current.title;
+
     let updatedCategory = current.category_id;
-    if (categoryId !== undefined && !isNaN(Number(categoryId))) {
-      const catCheck = db.prepare(`
-        SELECT id FROM categories WHERE id = ? AND (user_id IS NULL OR user_id = ?)
-      `).get(Number(categoryId), userId);
+    if (categoryId !== undefined) {
+      if (isNaN(Number(categoryId))) {
+        res.status(400).json({ error: 'La categoría indicada no es válida.' });
+        return;
+      }
+      const catCheck = await dbQueryOne(
+        `SELECT id FROM categories WHERE id = ? AND (user_id IS NULL OR user_id = ?)`,
+        [Number(categoryId), userId]
+      );
       if (!catCheck) {
         res.status(400).json({ error: 'Categoría inválida o no accesible.' });
         return;
@@ -203,76 +264,120 @@ router.put('/:id', authenticate, (req: AuthenticatedRequest, res: Response): voi
       updatedCategory = Number(categoryId);
     }
 
-    const updatedTarget = targetValue !== undefined && Number(targetValue) > 0 ? Number(targetValue) : current.target_value;
+    if (targetValue !== undefined) {
+      const nTarget = Number(targetValue);
+      if (!Number.isFinite(nTarget) || nTarget <= 0 || nTarget > 100000) {
+        res.status(400).json({ error: 'La meta diaria debe ser un número mayor a 0.' });
+        return;
+      }
+    }
+    const updatedTarget = targetValue !== undefined ? Number(targetValue) : current.target_value;
+
+    if (unitLabel !== undefined) {
+      if (typeof unitLabel !== 'string' || unitLabel.trim().length === 0 || unitLabel.trim().length > 50) {
+        res.status(400).json({ error: 'La unidad de medida debe tener entre 1 y 50 caracteres.' });
+        return;
+      }
+    }
     const updatedUnit = typeof unitLabel === 'string' ? unitLabel.trim() : current.unit_label;
-    const updatedDays = Array.isArray(scheduledDays) ? JSON.stringify(scheduledDays) : current.scheduled_days;
+
+    let updatedDays: string;
+    if (scheduledDays !== undefined) {
+      const parsedDays = parseValidScheduledDays(scheduledDays);
+      if (!parsedDays) {
+        res.status(400).json({ error: 'Los días programados deben ser un arreglo no vacío del 1 al 7.' });
+        return;
+      }
+      updatedDays = JSON.stringify(parsedDays);
+    } else if (typeof current.scheduled_days === 'string') {
+      updatedDays = current.scheduled_days;
+    } else {
+      updatedDays = JSON.stringify(current.scheduled_days || [1, 2, 3, 4, 5, 6, 7]);
+    }
+
     const updatedActive = isActive !== undefined ? (isActive ? 1 : 0) : current.is_active;
-    const updatedReminder = reminderTime !== undefined ? (reminderTime ? String(reminderTime).trim() : null) : current.reminder_time;
-    const updatedNotes = notes !== undefined ? (notes ? String(notes).trim() : null) : current.notes;
-    const updatedSort = sortOrder !== undefined && !isNaN(Number(sortOrder)) ? Number(sortOrder) : current.sort_order;
+    let updatedReminder = current.reminder_time;
+    if (reminderTime !== undefined) {
+      if (reminderTime === null || String(reminderTime).trim() === '') {
+        updatedReminder = null;
+      } else {
+        const trimmedTime = String(reminderTime).trim();
+        if (!TIME_HHMM_REGEX.test(trimmedTime)) {
+          res.status(400).json({ error: 'La hora de recordatorio debe tener formato HH:MM (00:00 a 23:59).' });
+          return;
+        }
+        updatedReminder = trimmedTime;
+      }
+    }
+    const updatedNotes =
+      notes !== undefined ? (notes ? String(notes).trim() : null) : current.notes;
+    const updatedSort =
+      sortOrder !== undefined && !isNaN(Number(sortOrder)) ? Number(sortOrder) : current.sort_order;
 
-    const updateStmt = db.prepare(`
-      UPDATE habits
-      SET title = ?, category_id = ?, target_value = ?, unit_label = ?, scheduled_days = ?,
-          is_active = ?, reminder_time = ?, notes = ?, sort_order = ?, updated_at = datetime('now')
-      WHERE id = ? AND user_id = ?
-    `);
-
-    updateStmt.run(
-      updatedTitle,
-      updatedCategory,
-      updatedTarget,
-      updatedUnit,
-      updatedDays,
-      updatedActive,
-      updatedReminder,
-      updatedNotes,
-      updatedSort,
-      id,
-      userId
+    await dbExecute(
+      `UPDATE habits
+       SET title = ?, category_id = ?, target_value = ?, unit_label = ?, scheduled_days = ?,
+           is_active = ?, reminder_time = ?, notes = ?, sort_order = ?, updated_at = NOW()
+       WHERE id = ? AND user_id = ?`,
+      [
+        updatedTitle,
+        updatedCategory,
+        updatedTarget,
+        updatedUnit,
+        updatedDays,
+        updatedActive,
+        updatedReminder,
+        updatedNotes,
+        updatedSort,
+        id,
+        userId,
+      ]
     );
 
-    const updated = db.prepare(`
-      SELECT h.*, c.name as category_name, c.icon_name as category_icon, c.color_hex as category_color
-      FROM habits h
-      LEFT JOIN categories c ON h.category_id = c.id
-      WHERE h.id = ?
-    `).get(id);
+    const updated = await dbQueryOne(
+      `SELECT h.*, c.name as category_name, c.icon_name as category_icon, c.color_hex as category_color
+       FROM habits h
+       LEFT JOIN categories c ON h.category_id = c.id
+       WHERE h.id = ?`,
+      [id]
+    );
 
     res.json({
       message: 'Hábito actualizado exitosamente.',
       habit: formatHabitRow(updated),
     });
   } catch (err) {
-    console.error('Error al actualizar hábito:', err);
+    console.error('Error al actualizar hábito (MySQL):', err);
     res.status(500).json({ error: 'Error interno al actualizar el hábito.' });
   }
 });
 
 // 5. Eliminar un hábito (eliminación lógica / soft delete)
-router.delete('/:id', authenticate, (req: AuthenticatedRequest, res: Response): void => {
+router.delete('/:id', authenticate, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const userId = req.user!.sub;
     const { id } = req.params;
 
-    const habit = db.prepare(`
-      SELECT id FROM habits WHERE id = ? AND user_id = ? AND deleted_at IS NULL
-    `).get(id, userId);
+    const habit = await dbQueryOne(
+      `SELECT id FROM habits WHERE id = ? AND user_id = ? AND deleted_at IS NULL`,
+      [id, userId]
+    );
 
     if (!habit) {
       res.status(404).json({ error: 'Hábito no encontrado o ya eliminado.' });
       return;
     }
 
-    db.prepare(`
-      UPDATE habits
-      SET deleted_at = datetime('now'), is_active = 0, updated_at = datetime('now')
-      WHERE id = ? AND user_id = ?
-    `).run(id, userId);
+    await dbExecute(
+      `UPDATE habits
+       SET deleted_at = NOW(), is_active = 0, updated_at = NOW()
+       WHERE id = ? AND user_id = ?`,
+      [id, userId]
+    );
 
     res.json({ message: 'Hábito eliminado correctamente.' });
   } catch (err) {
-    console.error('Error al eliminar hábito:', err);
+    console.error('Error al eliminar hábito (MySQL):', err);
     res.status(500).json({ error: 'Error interno al eliminar el hábito.' });
   }
 });

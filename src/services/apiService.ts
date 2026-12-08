@@ -52,10 +52,17 @@ class ApiService {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    const response = await fetch(`/api${path}`, {
-      ...options,
-      headers,
-    });
+    let response: Response;
+    try {
+      response = await fetch(`/api${path}`, {
+        ...options,
+        headers,
+      });
+    } catch {
+      throw new Error(
+        'No se pudo conectar con el servidor local (http://localhost:3000). Verifica que el aplicativo esté encendido.'
+      );
+    }
 
     const data = await response.json().catch(() => ({}));
 
@@ -102,6 +109,27 @@ class ApiService {
 
   public async getMe(): Promise<{ user: User }> {
     return this.request<{ user: User }>('/auth/me');
+  }
+
+  public async updateMe(payload: {
+    fullName?: string;
+    timezone?: string;
+    themePreference?: 'DARK' | 'LIGHT';
+  }): Promise<{ message: string; user: User }> {
+    return this.request<{ message: string; user: User }>('/auth/me', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async resetPassword(payload: {
+    email: string;
+    newPassword: string;
+  }): Promise<{ message: string }> {
+    return this.request<{ message: string }>('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 
   public logout() {

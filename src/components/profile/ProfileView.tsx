@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { BioluminescentThemeId, Category, EvaluatedBadge, Habit, HabitLog, User } from '../../types';
 import { detectBrowserTimezone, StorageService } from '../../services/storage';
+import { isGenericPlaceholderName } from '../../services/greeting';
 import { HealthWidgetsService } from '../../services/healthWidgets';
 import { CategoryManager } from './CategoryManager';
 import { HealthWidgetsSection } from './HealthWidgetsSection';
@@ -85,6 +86,7 @@ export const ProfileView: React.FC<Props> = ({
   const [morningTime, setMorningTime] = useState(user.reminderMorningTime || '08:00');
   const [eveningTime, setEveningTime] = useState(user.reminderEveningTime || '21:00');
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [exportSuccess, setExportSuccess] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | undefined>(user.avatarUrl);
@@ -93,9 +95,15 @@ export const ProfileView: React.FC<Props> = ({
   const handleAvatarFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setFormError(null);
+
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setFormError('Formato de imagen no válido. Usa PNG, JPG o WebP.');
+      return;
+    }
 
     if (file.size > 2 * 1024 * 1024) {
-      alert('La imagen no debe superar los 2MB.');
+      setFormError('La imagen de perfil no debe superar los 2 MB.');
       return;
     }
 
@@ -122,9 +130,30 @@ export const ProfileView: React.FC<Props> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+
+    const cleanName = fullName.trim();
+    const cleanEmail = email.trim();
+
+    if (!cleanName || isGenericPlaceholderName(cleanName)) {
+      setFormError('Por favor ingresa tu nombre completo real (no nombres genéricos).');
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setFormError('Por favor ingresa un correo electrónico válido.');
+      return;
+    }
+
+    const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (reminderEnabled && (!timeRegex.test(morningTime) || !timeRegex.test(eveningTime))) {
+      setFormError('Las horas de recordatorio deben tener formato válido HH:MM.');
+      return;
+    }
+
     onUpdateUser({
-      fullName: fullName.trim() || user.fullName,
-      email: email.trim() || user.email,
+      fullName: cleanName,
+      email: cleanEmail,
       timezone,
       avatarUrl,
       reminderEnabled,
@@ -537,7 +566,11 @@ export const ProfileView: React.FC<Props> = ({
 
         {/* Save button */}
         <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-2">
-          {savedSuccess ? (
+          {formError ? (
+            <span className="text-[13px] font-medium text-[#b91c1c] dark:text-[#fca5a5]">
+              {formError}
+            </span>
+          ) : savedSuccess ? (
             <span className="text-[13px] font-medium text-[#047857] dark:text-[#34d399] flex items-center gap-1.5">
               <Check className="w-4 h-4 shrink-0" /> Configuración guardada correctamente
             </span>

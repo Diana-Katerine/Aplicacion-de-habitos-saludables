@@ -1,6 +1,6 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { AiEncouragementMessage, AiHabitSuggestion, Challenge, DailyFocus, EnergyLevel, EvaluatedBadge, Habit, HabitLog, HabitWithTodayLog, MoodTag, User, ViewRoute, WeeklyFocus } from './types';
-import { StorageService, getSundayWeekKey, getTodayDateString, isTodaySunday } from './services/storage';
+import { DEMO_USER_ID, StorageService, getSundayWeekKey, getTodayDateString, isTodaySunday } from './services/storage';
 import { getGreetingFirstName, getSpanishGreeting, getTimeOfDayPeriod, resolveDisplayName } from './services/greeting';
 import {
   calculateReachedStreakMilestone,
@@ -26,6 +26,18 @@ import { getMoodMeta } from './services/journaling';
 import { ToastContainer, ToastMessage } from './components/common/Toast';
 import { triggerCelebrationConfetti } from './services/confetti';
 import { apiService } from './services/apiService';
+
+const DEMO_TOKENS_KEY = 'impulso_demo_tokens_used';
+const MAX_DEMO_TOKENS = 2;
+
+const getStoredDemoTokensUsed = (): number => {
+  try {
+    const raw = Number(localStorage.getItem(DEMO_TOKENS_KEY) || '0');
+    return Number.isFinite(raw) && raw >= 0 ? raw : 0;
+  } catch {
+    return 0;
+  }
+};
 
 // Lazy loading modular de vistas y modales para optimizar la carga inicial en intranet
 const TodayView = lazy(() => import('./components/today/TodayView').then(m => ({ default: m.TodayView })));
@@ -81,6 +93,10 @@ export default function App() {
   const [encouragementError, setEncouragementError] = useState<string | null>(null);
   const [celebratingMilestones, setCelebratingMilestones] = useState<Record<string, StreakMilestone>>({});
   const skipNextAutoEncouragementRef = React.useRef(false);
+  const [demoTokensUsed, setDemoTokensUsed] = useState<number>(getStoredDemoTokensUsed);
+  const isDemoUser = (u: User | null): boolean =>
+    Boolean(u && (u.id === DEMO_USER_ID || u.email === 'alex.vance@impulsodiario.com'));
+  const isDemoSession = isDemoUser(user);
 
   // Sync <html> .dark class & persist theme preference
   useEffect(() => {
@@ -93,11 +109,11 @@ export default function App() {
     }
   }, [theme]);
 
-  // Initialize user & data on load
+  // Initialize user & data on load (requires valid JWT token, or active demo preview with tokens left)
   useEffect(() => {
-    // Check if user exists or initialize demo user if preferred
     const savedUser = StorageService.getUser();
-    if (savedUser) {
+    const token = apiService.getToken();
+    if (savedUser && token) {
       let hasExplicitStoredTheme = false;
       try {
         hasExplicitStoredTheme = localStorage.getItem(THEME_STORAGE_KEY) !== null;
@@ -107,20 +123,26 @@ export default function App() {
       if (!hasExplicitStoredTheme && savedUser.themePreference) {
         setTheme(savedUser.themePreference);
       }
-      StorageService.ensureDemoUserSeeded(savedUser);
       setUser(savedUser);
       setCurrentRoute('today');
       refreshData(savedUser);
       void syncUserWithApi(savedUser);
+    } else if (savedUser && isDemoUser(savedUser) && getStoredDemoTokensUsed() < MAX_DEMO_TOKENS) {
+      StorageService.ensureDemoUserSeeded(savedUser);
+      setUser(savedUser);
+      setCurrentRoute('today');
+      refreshData(savedUser);
     } else {
-      // By default show Landing page with interactive demo or 1-click demo entry
+      if (savedUser && !token) {
+        StorageService.setUser(null);
+      }
       setCurrentRoute('landing');
     }
   }, []);
 
-  // Auto-open Sunday Weekly Reflection modal on the first visit of the week
+  // Auto-open Sunday Weekly Reflection modal only for returning users with existing habits and logs
   useEffect(() => {
-    if (!user) {
+    if (!user || isDemoSession || allHabits.length === 0 || allLogs.length === 0) {
       setIsWeeklyReflectionOpen(false);
       return;
     }
@@ -128,7 +150,7 @@ export default function App() {
     if (isTodaySunday(user.timezone) && !StorageService.hasSeenWeeklyReflection(user.id, weekKey)) {
       setIsWeeklyReflectionOpen(true);
     }
-  }, [user?.id, user?.timezone]);
+  }, [user?.id, user?.timezone, isDemoSession, allHabits.length, allLogs.length]);
 
   // Auto-suggest adaptive push-notification-like reminder in the late afternoon for incomplete habits
   useEffect(() => {
@@ -164,7 +186,33 @@ export default function App() {
 
     checkAndNotify();
     const intervalId = window.setInterval(checkAndNotify, 60_000);
-    return () => window.clearInterval(intervalId);
+    // Quick Demo Access from Landing Page (2-token preview)
+  const handleTryDemo = () => {
+    const used = getStoredDemoTokensUsed();
+    if (used >= MAX_DEMO_TOKENS) {
+      setDemoTokensUsed(used);
+      setAuthMode('login');
+      setIsAuthModalOpen(true);
+      addToast({
+        type: 'info',
+        title: 'Vista previa demo finalizada',
+        description: 'Ya usaste tus 2 acciones de prueba. Inicia sesión o regístrate para continuar.',
+      });
+      return;
+    }
+    const demoUser = StorageService.getOrCreateDemoUser();
+    setUser(demoUser);
+    setCurrentRoute('today');
+    refreshData(demoUser);
+    const remaining = MAX_DEMO_TOKENS - used;
+    addToast({
+      type: 'info',
+      title: 'Modo Demo (Alex Vance)',
+      description: `Explora cómo se ve la app. Tienes ${remaining} ${remaining === 1 ? 'acción' : 'acciones'} de prueba antes de iniciar sesión.`,
+    });
+  };
+
+  return () => window.clearInterval(intervalId);
   }, [user?.id, user?.timezone, user?.reminderEnabled, user?.reminderEveningTime, todayHabits]);
 
   const triggerAiEncouragement = async (options: {
@@ -340,6 +388,57 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
+  const forceDemoLoginRedirect = (title: string, description: string) => {
+    StorageService.setUser(null);
+    setUser(null);
+    setIsHabitModalOpen(false);
+    setJournalPrompt(null);
+    setIsAiCoachOpen(false);
+    setIsWeeklyReflectionOpen(false);
+    setCurrentRoute('landing');
+    setAuthMode('login');
+    setIsAuthModalOpen(true);
+    addToast({
+      type: 'info',
+      title,
+      description,
+    });
+  };
+
+  const consumeDemoToken = (): boolean => {
+    if (!isDemoSession) return true;
+    const current = getStoredDemoTokensUsed();
+    if (current >= MAX_DEMO_TOKENS) {
+      forceDemoLoginRedirect(
+        'Límite de cuenta demo alcanzado',
+        'Inicia sesión o regístrate para continuar usando Impulso Diario.'
+      );
+      return false;
+    }
+    const next = current + 1;
+    setDemoTokensUsed(next);
+    try {
+      localStorage.setItem(DEMO_TOKENS_KEY, String(next));
+    } catch {
+      // ignore storage errors
+    }
+    if (next >= MAX_DEMO_TOKENS) {
+      window.setTimeout(() => {
+        forceDemoLoginRedirect(
+          'Vista previa completada (2/2 acciones)',
+          'Regístrate o inicia sesión obligatoriamente para guardar tus propias rutinas.'
+        );
+      }, 450);
+    } else {
+      addToast({
+        type: 'info',
+        title: `Modo Demo: te queda ${MAX_DEMO_TOKENS - next} acción de prueba`,
+        description: 'Después de tu siguiente acción deberás iniciar sesión o registrarte.',
+      });
+    }
+    return true;
+  };
+
   // Check-in handler
   const handleCheckIn = (
     habitId: string,
@@ -350,6 +449,7 @@ export default function App() {
       setIsAuthModalOpen(true);
       return;
     }
+    if (!consumeDemoToken()) return;
 
     const previousHabit = todayHabits.find((h) => h.id === habitId);
     const previousLog = previousHabit?.todayLog;
@@ -487,6 +587,7 @@ export default function App() {
   // Save Contextual Journal (Energy 1-5, Mood Tag, optional quick note)
   const handleSaveJournal = (habitId: string, payload: JournalSavePayload) => {
     if (!user) return;
+    if (!consumeDemoToken()) return;
     const savedLog = StorageService.saveLogContext(
       user.id,
       habitId,
@@ -581,6 +682,7 @@ export default function App() {
     todayContext?: JournalSavePayload;
   }) => {
     if (!user) return;
+    if (!consumeDemoToken()) return;
     const { todayContext, ...habitFields } = habitData;
 
     try {
@@ -658,6 +760,7 @@ export default function App() {
   // Toggle Pause/Resume
   const handleTogglePause = (habitId: string) => {
     if (!user) return;
+    if (!consumeDemoToken()) return;
     const habit = allHabits.find((h) => h.id === habitId);
     if (!habit) return;
 
@@ -690,6 +793,7 @@ export default function App() {
   // Delete Habit
   const handleDeleteHabit = (habitId: string) => {
     if (!user) return;
+    if (!consumeDemoToken()) return;
     const habit = allHabits.find((h) => h.id === habitId);
 
     if (apiService.isAuthenticated()) {
@@ -714,6 +818,7 @@ export default function App() {
       setIsAuthModalOpen(true);
       return;
     }
+    if (!consumeDemoToken()) return;
     const template = StorageService.getTemplates().find((t) => t.id === templateId);
     let apiHabitId: string | undefined;
     if (template && apiService.isAuthenticated()) {
@@ -732,8 +837,9 @@ export default function App() {
     }
     const habit = StorageService.addTemplateToUser(user.id, templateId);
     if (apiHabitId && habit) {
+      const localId = habit.id;
       habit.id = apiHabitId;
-      StorageService.updateHabit(user.id, habit.id, { id: apiHabitId });
+      StorageService.updateHabit(user.id, localId, { id: apiHabitId });
     }
     refreshData(user);
 
@@ -750,6 +856,7 @@ export default function App() {
       setIsAuthModalOpen(true);
       return;
     }
+    if (!consumeDemoToken()) return;
     let apiHabitId: string | undefined;
     if (apiService.isAuthenticated()) {
       try {
@@ -768,8 +875,9 @@ export default function App() {
     }
     const habit = StorageService.addSuggestedHabit(user.id, suggestion);
     if (apiHabitId && habit) {
+      const localId = habit.id;
       habit.id = apiHabitId;
-      StorageService.updateHabit(user.id, habit.id, { id: apiHabitId });
+      StorageService.updateHabit(user.id, localId, { id: apiHabitId });
     }
     refreshData(user);
 
@@ -794,8 +902,8 @@ export default function App() {
     handleSetTheme(theme === 'DARK' ? 'LIGHT' : 'DARK');
   };
 
-  // Update user profile
-  const handleUpdateUser = (updatedUser: Partial<User>) => {
+  // Update user profile (syncs with MySQL when authenticated)
+  const handleUpdateUser = async (updatedUser: Partial<User>) => {
     if (!user) return;
     if (updatedUser.themePreference) {
       setTheme(updatedUser.themePreference);
@@ -809,6 +917,27 @@ export default function App() {
     setUser(merged);
     StorageService.setUser(merged);
     refreshData(merged);
+
+    if (apiService.getToken()) {
+      try {
+        const res = await apiService.updateMe({
+          fullName: merged.fullName,
+          timezone: merged.timezone,
+          themePreference: merged.themePreference,
+        });
+        const synced = { ...merged, ...res.user };
+        setUser(synced);
+        StorageService.setUser(synced);
+      } catch (err: any) {
+        addToast({
+          type: 'error',
+          title: 'Error al guardar en servidor',
+          description: err?.message || 'No se pudo sincronizar el perfil con MySQL.',
+        });
+        return;
+      }
+    }
+
     addToast({
       type: 'success',
       title: 'Perfil actualizado',
@@ -849,6 +978,7 @@ export default function App() {
   // Daily Focus handlers
   const handleSaveFocus = (intent: string) => {
     if (!user) return;
+    if (!consumeDemoToken()) return;
     const saved = StorageService.saveDailyFocus(user.id, intent, user.timezone);
     setDailyFocus(saved);
     setAllDailyFocuses(StorageService.getAllDailyFocuses(user.id));
@@ -861,6 +991,7 @@ export default function App() {
 
   const handleToggleFocusComplete = () => {
     if (!user) return;
+    if (!consumeDemoToken()) return;
     const updated = StorageService.toggleDailyFocusCompleted(user.id, user.timezone);
     setDailyFocus(updated);
     setAllDailyFocuses(StorageService.getAllDailyFocuses(user.id));
@@ -1044,18 +1175,29 @@ export default function App() {
     });
   };
 
-  // Quick Demo Access from Landing Page
+  // Quick Demo Access from Landing Page (2-token preview)
   const handleTryDemo = () => {
+    const used = getStoredDemoTokensUsed();
+    if (used >= MAX_DEMO_TOKENS) {
+      setDemoTokensUsed(used);
+      setAuthMode('login');
+      setIsAuthModalOpen(true);
+      addToast({
+        type: 'info',
+        title: 'Vista previa demo finalizada',
+        description: 'Ya usaste tus 2 acciones de prueba. Inicia sesión o regístrate para continuar.',
+      });
+      return;
+    }
     const demoUser = StorageService.getOrCreateDemoUser();
     setUser(demoUser);
     setCurrentRoute('today');
     refreshData(demoUser);
-    const greeting = getSpanishGreeting(demoUser.timezone);
-    const firstName = getGreetingFirstName(demoUser.fullName, demoUser.email);
+    const remaining = MAX_DEMO_TOKENS - used;
     addToast({
-      type: 'success',
-      title: `¡${greeting}, ${firstName}!`,
-      description: 'Modo demostración activado: explora hábitos reales, mapas de calor y registro en tiempo real.',
+      type: 'info',
+      title: 'Modo Demo (Alex Vance)',
+      description: `Explora cómo se ve la app. Tienes ${remaining} ${remaining === 1 ? 'acción' : 'acciones'} de prueba antes de iniciar sesión.`,
     });
   };
 
@@ -1088,6 +1230,42 @@ export default function App() {
             : 'flex-1 max-w-[1200px] w-full min-w-0 mx-auto px-4 sm:px-6 py-6 sm:py-8 md:py-10'
         }
       >
+        {isDemoSession && (
+          <div
+            role="status"
+            className="mb-6 rounded-2xl border border-amber-300/80 dark:border-amber-700/80 bg-amber-50/90 dark:bg-amber-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+          >
+            <div className="text-amber-950 dark:text-amber-100">
+              <strong className="font-semibold">Vista previa (Cuenta Demo de Alex):</strong>{' '}
+              <span>
+                Te {MAX_DEMO_TOKENS - demoTokensUsed === 1 ? 'queda' : 'quedan'}{' '}
+                <strong>{Math.max(0, MAX_DEMO_TOKENS - demoTokensUsed)}</strong> de {MAX_DEMO_TOKENS} acciones de prueba antes de iniciar sesión obligatoriamente.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('register');
+                  setIsAuthModalOpen(true);
+                }}
+                className="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer transition-colors"
+              >
+                Registrarme ahora
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setIsAuthModalOpen(true);
+                }}
+                className="px-3.5 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-medium cursor-pointer hover:bg-amber-100/60 dark:hover:bg-slate-700 transition-colors"
+              >
+                Iniciar sesión
+              </button>
+            </div>
+          </div>
+        )}
         <Suspense
           fallback={
             <div className="flex items-center justify-center min-h-[300px] py-16">
@@ -1331,6 +1509,8 @@ export default function App() {
           <AuthModal
             isOpen={isAuthModalOpen}
             initialMode={authMode}
+            demoLimitReached={demoTokensUsed >= MAX_DEMO_TOKENS}
+            onTryDemo={handleTryDemo}
             onClose={() => setIsAuthModalOpen(false)}
             onSuccess={(loggedUser) => {
               setUser(loggedUser);
@@ -1384,6 +1564,7 @@ export default function App() {
             categories={categories}
             isOpenExternal={isAiCoachOpen}
             onToggleOpen={setIsAiCoachOpen}
+            onBeforeSend={() => consumeDemoToken()}
             onAddSuggestedHabit={handleAddSuggestedHabit}
           />
         </Suspense>
